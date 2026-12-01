@@ -32,6 +32,7 @@ struct BodyProperties
     float friction = 0.65f;
     float restitution = 0.35f;
     float damping = 0.05f;
+    bool reportDynamicImpacts = false;
 };
 
 // Overrides the combined material of contacts between one dynamic body and static geometry.
@@ -59,6 +60,18 @@ struct StaticImpact
     glm::vec3 velocity;
 };
 
+struct DynamicImpact
+{
+    entt::entity first;
+    entt::entity second;
+    glm::vec3 firstLocalPoint; // Relative to the entity origin.
+    glm::vec3 secondLocalPoint;
+    glm::vec3 point;
+    glm::vec3 normal; // From first to second.
+    float closingSpeed;
+    float energy; // Normal contact energy in joules.
+};
+
 class PhysicsWorld
 {
 public:
@@ -81,6 +94,8 @@ public:
     // Retains the strongest closing contact (new or persistent) against static geometry until taken.
     void watchStaticImpacts(entt::entity entity);
     std::optional<StaticImpact> takeStaticImpact();
+    // In the after-step callback, one strongest contact per pair of opted-in bodies.
+    std::span<const DynamicImpact> dynamicImpacts() const;
     // Persistent until changed or the body is destroyed. Safe to change between steps.
     void setStaticContactResponse(entt::entity entity, const StaticContactResponse& response);
     void clearStaticContactResponse(entt::entity entity);

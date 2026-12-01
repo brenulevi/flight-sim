@@ -235,20 +235,25 @@ namespace
         std::uint32_t appliedDamage = 0;
         std::uint32_t initialDamage = 0;
 
-        bool accept(const PilotSnapshot& snapshot, bool local, FlightWeapons& effects)
+        bool accept(const PilotSnapshot& snapshot, bool local, FlightWorld& world)
         {
             const bool spawn = target.id == 0 || target.generation != snapshot.generation;
             from = spawn ? snapshot.body.transform : aircraft->transform();
             elapsed = spawn ? snapshotInterval : 0;
+            auto& effects = world.weapons();
             if (spawn)
-        {
-            aircraft->resetReplica();
-            appliedDamage = 0;
-            initialDamage = snapshot.damageRevision;
-        }
-        else if (snapshot.ammunition < target.ammunition) effects.emitMuzzle(snapshot.body);
-        target = snapshot;
-        if (local) effects.setReplicaState(snapshot.ammunition, snapshot.hitFeedback);
+            {
+                aircraft->resetReplica();
+                appliedDamage = 0;
+                initialDamage = snapshot.damageRevision;
+            }
+            else if (snapshot.ammunition < target.ammunition)
+            {
+                effects.emitMuzzle(snapshot.body);
+                world.emitGunSound(snapshot.body, aircraft->entity());
+            }
+            target = snapshot;
+            if (local) effects.setReplicaState(snapshot.ammunition, snapshot.hitFeedback);
             auto& state = aircraft->state();
             if (spawn && local)
             {
@@ -641,7 +646,7 @@ struct FlightClient::Impl
             auto& replica = replicas[pilot.id];
             if (!replica.aircraft)
                 replica.aircraft = local ? &world.aircraft() : &world.addPeerAircraft(pilot.id, 0, pilot.id != aiId);
-            if (replica.accept(pilot, local, world.weapons()) && local)
+            if (replica.accept(pilot, local, world) && local)
             {
                 localSpawn = true;
                 reset = false;

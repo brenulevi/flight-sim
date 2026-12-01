@@ -10,7 +10,7 @@
 
 namespace
 {
-    constexpr BodyProperties bodyProperties{.friction=0.65f,.restitution=0,.damping=0};
+    constexpr BodyProperties bodyProperties{.friction=0.65f,.restitution=0,.damping=0,.reportDynamicImpacts=true};
     glm::quat partRotation(std::size_t part, const Aircraft& aircraft)
     {
         if (part==3 || part==4) return glm::angleAxis(part==3 ? aircraft.surfaces.aileron : -aircraft.surfaces.aileron,glm::vec3{1,0,0});
@@ -223,11 +223,44 @@ void AircraftInstance::projectileImpact(glm::vec3 point, glm::vec3 normal, glm::
     const float radius = std::clamp(cutRadius*std::sqrt(energy/2888.0f),0.06f,0.65f);
     const auto local = glm::conjugate(body.transform.rotation)*(point-body.transform.position);
     const auto parts = rotations();
+    const auto chips = cutVoxels(local,radius,parts);
+    if (chips.empty()) return;
+    // Absorb the round's relative momentum at the impact point, including torque.
+    const auto properties = physics_.massProperties(entity_);
+    const auto impulse = relative*mass;
+    physics_.setVelocity(entity_,body.linearVelocity+impulse*properties.inverseMass,
+        body.angularVelocity+properties.inverseInertia*glm::cross(point-centerOfMass,impulse));
+    if (voxelDebris_) voxelDebris_->emit(chips,body,{point,normal,12,relative*0.015f},parts);
+}
+
+bool AircraftInstance::collisionImpact(glm::vec3 localPoint, glm::vec3 normal, float closingSpeed, float energy)
+{
+    constexpr float damageThreshold = 4000.0f;
+    if (state().obliterated || energy < damageThreshold) return false;
+    // Scale the volume of the cut with the energy absorbed by this airframe.
+    const float radius = std::min(0.45f * std::cbrt(energy / 12000.0f), 2.5f);
+    // Compound colliders use the undeformed voxel grid, including the control surfaces.
+    std::array<glm::quat,7> colliderRotations;
+    colliderRotations.fill(glm::quat{1,0,0,0});
+    const auto chips = cutVoxels(localPoint,radius,colliderRotations);
+    if (chips.empty()) return false;
+    if (voxelDebris_)
+    {
+        const auto body = physics_.bodyState(entity_);
+        const auto point = body.transform.position + body.transform.rotation * localPoint;
+        voxelDebris_->emit(chips,body,{point,normal,closingSpeed,body.linearVelocity},rotations());
+    }
+    return true;
+}
+
+std::vector<AircraftVoxel> AircraftInstance::cutVoxels(glm::vec3 localPoint, float radius,
+                                                      const std::array<glm::quat,7>& parts)
+{
     std::vector<AircraftVoxel> chips;
     for (std::size_t i = 0; i < parts.size(); ++i)
     {
         const auto hinge = AirplaneMesh::partOrigins[i];
-        const auto p = hinge+glm::conjugate(parts[i])*(local-hinge);
+        const auto p = hinge+glm::conjugate(parts[i])*(localPoint-hinge);
         const auto& grid = structure_.part(i);
         const auto low = glm::max(glm::ivec3{0},glm::ivec3{glm::floor((p-glm::vec3{radius}-grid.origin())/grid.cellSize())});
         const auto high = glm::min(grid.size()-1,glm::ivec3{glm::floor((p+glm::vec3{radius}-grid.origin())/grid.cellSize())});
@@ -240,14 +273,8 @@ void AircraftInstance::projectileImpact(glm::vec3 point, glm::vec3 normal, glm::
             if (structure_.remove(i,cell)) chips.push_back({center,material,i});
         }
     }
-    if (chips.empty()) return;
-    structureDirty_ = colliderDirty_ = true;
-    // Absorb the round's relative momentum at the impact point, including torque.
-    const auto properties = physics_.massProperties(entity_);
-    const auto impulse = relative*mass;
-    physics_.setVelocity(entity_,body.linearVelocity+impulse*properties.inverseMass,
-        body.angularVelocity+properties.inverseInertia*glm::cross(point-centerOfMass,impulse));
-    if (voxelDebris_) voxelDebris_->emit(chips,body,{point,normal,12,relative*0.015f},parts);
+    if (!chips.empty()) structureDirty_ = colliderDirty_ = true;
+    return chips;
 }
 
 void AircraftInstance::beforeStep(float seconds, const TerrainCollision* collision)

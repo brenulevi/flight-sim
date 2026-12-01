@@ -102,6 +102,14 @@ is simulated on the host or dedicated server. All players should run the same
 game build. With `MINE_FLIGHT_RENDER_TESTS=ON`, the `multiplayer` test exercises
 both modes over localhost, including dropped edit packets and late joins.
 
+## Flight audio
+
+The aircraft engine follows simulated power, and wind grows louder with airspeed
+in the chase camera. Other aircraft, gunfire, and impacts are positioned relative
+to the active camera. The clips are synthesized WAV files in `game/assets/audio/`.
+In multiplayer, each graphical client plays audio from aircraft state and
+gameplay events. The dedicated server runs without opening an audio device.
+
 ## Repository layout
 
 ```text
@@ -112,6 +120,7 @@ engine/
   scene/             Scene interface, scene manager, and environment settings
   platform/          Window and input
   net/               Standalone IPv4 UDP transport
+  audio/             Standalone sound playback and spatial mixing
   rendering/         Renderer, cameras, meshes, materials, and OpenGL resources
   ui/                UI canvas, bitmap text, and orthographic rendering
   particles/         Reusable particle simulation, billboard and instanced cube rendering
@@ -138,6 +147,10 @@ Consumers can add `engine/net` as a CMake subdirectory and link `engine-net` for
 nonblocking UDP sockets and IPv4 endpoints. The target builds independently of
 `engine` and its graphics dependencies. MineFlight uses it for both multiplayer
 modes. The session protocol and replication rules live in `game/net/`.
+
+The standalone `engine-audio` target wraps miniaudio for loading clips, playing
+one-shots and loops, and positioning voices around a listener. MineFlight wires
+playback to its flight scene and uses the mixer without an audio device in tests.
 
 Game rules belong in `game/`: aircraft controls and forces, camera behavior, terrain generation, crater behavior, and crash effects. `TerrainCollision` chooses nearby terrain chunks, uploads their geometry through the engine's static-mesh API, and refreshes colliders after craters. Physics owns the underlying bodies and removes them when their entities are destroyed. Keep `TerrainCollision` scoped inside the lifetimes of its registry, physics world, and terrain.
 

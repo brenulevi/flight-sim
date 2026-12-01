@@ -1,4 +1,5 @@
 add_subdirectory(net)
+add_subdirectory(audio)
 
 add_library(engine STATIC
     application.cpp

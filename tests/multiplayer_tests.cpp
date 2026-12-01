@@ -91,6 +91,11 @@ namespace
 
         entt::registry clientEntities;
         FlightWorld clientWorld(clientEntities, FlightWorldMode::client);
+        std::vector<FlightSoundEvent> sounds;
+        clientWorld.setSoundSink([&](const FlightSoundEvent& event) { sounds.push_back(event); });
+        const auto heard = [&](FlightSound kind, entt::entity source = entt::null) {
+            return std::ranges::any_of(sounds, [&](const auto& event) { return event.kind == kind && event.source == source; });
+        };
         LossyLoopback relay(host.port());
         FlightClient client(clientWorld, "localhost", relay.port());
         const auto update = [&] {
@@ -109,6 +114,7 @@ namespace
         for (const auto pilot : authorityEntities.view<PlayerAircraft>())
             if (mode == FlightWorldMode::dedicated || pilot != authority.aircraft().entity()) shooter = pilot;
         require(shooter != entt::null, "Server did not spawn the client's aircraft");
+        require(sounds.empty(), "Joining generated historical sound events");
 
         const auto aiReplica = findAiReplica(clientEntities);
         require(aiReplica != entt::null, "Client did not see the AI pilot");
@@ -132,6 +138,9 @@ namespace
                 clientEntities.get<MeshRenderer>(aiReplica).mesh != intactMesh;
         }, "Client gun did not damage the AI or update its replica");
 
+        require(heard(FlightSound::gun, plane.entity()) && heard(FlightSound::metal),
+                "Client did not receive shot and metal-hit sound cues");
+
         const auto mask = ai.damageMask();
         AircraftStructure restored;
         std::vector<AircraftVoxel> chips;
@@ -149,6 +158,8 @@ namespace
         require(Terrain{42617u}.solidAt(bulletCut), "Terrain test sampled an originally empty cell");
         advance(update, [&] { return !clientWorld.terrain().solidAt(bulletCut); }, "Bullet terrain damage did not replicate");
 
+        require(heard(FlightSound::dirt), "Client did not receive the dirt-hit sound cue");
+
         const float crashTop = authority.terrain().heightAt(-84,-84);
         authority.physics().resetBody(shooter, {{-84,crashTop+8,-84},down}, {0,-68,0}, glm::vec3{0});
         std::optional<glm::vec3> crater;
@@ -161,6 +172,7 @@ namespace
             return crater && !clientWorld.terrain().solidAt(*crater) && plane.structure().count() < intactVoxels;
         }, "Crash crater or player aircraft damage did not replicate");
 
+        require(heard(FlightSound::crash), "Client did not receive the crash sound cue");
         require(relay.droppedBoth(), "Packet-loss test did not drop the expected damage and terrain packets");
 
         const auto recorded = authority.terrain().recordedEdits();

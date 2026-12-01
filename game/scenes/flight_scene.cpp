@@ -47,6 +47,21 @@ FlightScene::FlightScene(FlightWorldMode mode, std::string_view address, std::ui
     });
 }
 
+void FlightScene::onEnter()
+{
+    audio_.emplace();
+    if (audio_->available())
+    {
+        world_.setSoundSink([this](const FlightSoundEvent& event) { audio_->enqueue(event); });
+    }
+}
+
+void FlightScene::onExit() noexcept
+{
+    world_.setSoundSink({});
+    audio_.reset();
+}
+
 std::string FlightScene::status() const
 {
     if (host_) return "MineFlight | " + host_->status();
@@ -84,6 +99,7 @@ void FlightScene::update(const SceneUpdate& frame)
         if (!client_->connected())
         {
             client_->sendControls(frame.deltaSeconds);
+            if (audio_) audio_->update(world_, entities_, camera_.camera(), frame.deltaSeconds, camera_.flying(), false);
             world_.streamTerrain(camera_.camera().position());
             updateSun();
             return;
@@ -141,6 +157,7 @@ void FlightScene::update(const SceneUpdate& frame)
                              camera_.camera().projection(aspect) * camera_.camera().view(),
                              {static_cast<float>(frame.inputWidth), static_cast<float>(frame.inputHeight)}, world_.terrain());
     }
+    if (audio_) audio_->update(world_, entities_, camera_.camera(), frame.deltaSeconds, camera_.flying(), true);
     world_.streamTerrain(camera_.camera().position());
     updateSun();
 }

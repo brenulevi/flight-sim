@@ -106,14 +106,38 @@ void FlightWorld::clearReplicaTerrain()
     particles_.system()->clear();
 }
 
+void FlightWorld::emitGunSound(const BodyState& shooter, entt::entity source) const
+{
+    if (soundSink_) soundSink_({FlightSound::gun, Ballistics::muzzlePosition(shooter), source});
+}
+
+void FlightWorld::emitImpactSound(FlightImpactKind kind, const StaticImpact& impact) const
+{
+    if (!soundSink_) return;
+    switch (kind)
+    {
+    case FlightImpactKind::dirt:
+        soundSink_({FlightSound::dirt, impact.point});
+        break;
+    case FlightImpactKind::metal:
+        soundSink_({FlightSound::metal, impact.point});
+        break;
+    case FlightImpactKind::crash:
+        soundSink_({FlightSound::crash, impact.point, entt::null, std::clamp(impact.closingSpeed / 55.0f, 0.30f, 1.0f)});
+        break;
+    }
+}
+
 void FlightWorld::recordImpactEffect(FlightImpactKind kind, const StaticImpact& impact)
 {
+    emitImpactSound(kind, impact);
     if ((mode_ == FlightWorldMode::host || mode_ == FlightWorldMode::dedicated) && impactEffects_.size() < maxImpactEffects)
         impactEffects_.push_back({kind, impact});
 }
 
 void FlightWorld::emitReplicaImpact(const FlightImpactEffect& effect)
 {
+    emitImpactSound(effect.kind, effect.impact);
     if (effect.kind == FlightImpactKind::crash) particles_.emit(effect.impact);
     else weapons_.emitImpact(effect.impact.point, effect.impact.normal, effect.kind == FlightImpactKind::metal);
 }
@@ -185,6 +209,29 @@ void FlightWorld::update(float deltaSeconds)
             pilot.aircraft.afterStep();
             pilot.current = bodyState(pilot.aircraft);
         }
+        const auto findAircraft = [&](entt::entity entity) -> AircraftInstance* {
+            const auto pilot = std::ranges::find_if(pilots, [entity](const Pilot& candidate) {
+                return candidate.aircraft.entity() == entity;
+            });
+            return pilot == pilots.end() ? nullptr : &pilot->aircraft;
+        };
+        for (const auto& impact : physics_.dynamicImpacts())
+        {
+            auto* first = findAircraft(impact.first);
+            auto* second = findAircraft(impact.second);
+            if (!first || !second) continue;
+            // Jolt resolves the contact impulse. The two airframes share the damage energy.
+            const float energyPerAircraft = impact.energy * 0.5f;
+            const bool firstDamaged = first->collisionImpact(impact.firstLocalPoint, -impact.normal,
+                                                              impact.closingSpeed, energyPerAircraft);
+            const bool secondDamaged = second->collisionImpact(impact.secondLocalPoint, impact.normal,
+                                                                impact.closingSpeed, energyPerAircraft);
+            if (firstDamaged || secondDamaged)
+            {
+                weapons_.emitImpact(impact.point, -impact.normal, true);
+                recordImpactEffect(FlightImpactKind::metal, {impact.point, -impact.normal, impact.closingSpeed, {}});
+            }
+        }
         const auto trace = [&](glm::vec3 start, glm::vec3 end, entt::entity owner) -> std::optional<ProjectileHit> {
             std::optional<ProjectileHit> nearest;
             if (const auto hit = terrain_.trace(start,end))
@@ -223,13 +270,17 @@ void FlightWorld::update(float deltaSeconds)
                 const auto affected = terrain_.carveBullet(hit.point,hit.normal,radius);
                 bulletEdits.insert(bulletEdits.end(),affected.begin(),affected.end());
             }
-            else for (auto& pilot : pilots) if (pilot.aircraft.entity() == hit.entity)
-                pilot.aircraft.projectileImpact(hit.point,hit.normal,velocity,weapon.projectileMass,weapon.aircraftCutRadius);
+            else if (auto* target = findAircraft(hit.entity))
+                target->projectileImpact(hit.point,hit.normal,velocity,weapon.projectileMass,weapon.aircraftCutRadius);
         };
         for (auto& pilot : pilots)
-            if (pilot.weapons)
-                pilot.weapons->step(PhysicsWorld::fixedStep, pilot.previous, pilot.aircraft.entity(),
-                                    !pilot.aircraft.state().crashed, trace, impact);
+        {
+            if (!pilot.weapons) continue;
+            const auto ammunition = pilot.weapons->ammunition();
+            const auto entity = pilot.aircraft.entity();
+            pilot.weapons->step(PhysicsWorld::fixedStep, pilot.previous, entity, !pilot.aircraft.state().crashed, trace, impact);
+            if (pilot.weapons->ammunition() < ammunition) emitGunSound(pilot.previous, entity);
+        }
     });
     std::ranges::sort(bulletEdits);
     const auto duplicateEdits = std::ranges::unique(bulletEdits);

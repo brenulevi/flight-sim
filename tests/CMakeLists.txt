@@ -33,6 +33,10 @@ add_executable(particle-tests particle_tests.cpp)
 target_link_libraries(particle-tests PRIVATE engine)
 add_test(NAME particles COMMAND particle-tests)
 
+add_executable(audio-mixer-tests audio_mixer_tests.cpp)
+target_link_libraries(audio-mixer-tests PRIVATE engine-audio)
+add_test(NAME audio-mixer COMMAND audio-mixer-tests "${PROJECT_BINARY_DIR}/game/audio")
+
 option(MINE_FLIGHT_RENDER_TESTS "Build tests requiring a display and OpenGL 3.3" OFF)
 if(MINE_FLIGHT_RENDER_TESTS)
     add_executable(terrain-streamer-tests terrain_streamer_tests.cpp)

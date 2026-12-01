@@ -1,13 +1,16 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <entt/entity/registry.hpp>
 
 #include "aircraft_crash.h"
 #include "aircraft_autopilot.h"
 #include "aircraft_instance.h"
+#include "flight_sound.h"
 #include "flight_weapons.h"
 #include "effects/impact_particles.h"
 #include "rendering/render_queue.h"
@@ -42,6 +45,9 @@ public:
     std::span<const FlightImpactEffect> impactEffects() const { return impactEffects_; }
     void clearImpactEffects() { impactEffects_.clear(); }
     void emitReplicaImpact(const FlightImpactEffect& effect);
+    using SoundSink = std::function<void(const FlightSoundEvent&)>;
+    void setSoundSink(SoundSink sink) { soundSink_ = std::move(sink); }
+    void emitGunSound(const BodyState& shooter, entt::entity source) const;
     void update(float deltaSeconds);
     void streamTerrain(const glm::vec3& eye);
     void dropCube(const glm::vec3& position, const glm::vec3& forward);
@@ -62,6 +68,7 @@ public:
 
 private:
     void recordImpactEffect(FlightImpactKind kind, const StaticImpact& impact);
+    void emitImpactSound(FlightImpactKind kind, const StaticImpact& impact) const;
 
     entt::registry& entities_;
     FlightWorldMode mode_;
@@ -71,6 +78,7 @@ private:
     PhysicsWorld physics_;
     TerrainCollision collision_;
     ImpactParticles particles_;
+    SoundSink soundSink_;
     std::vector<FlightImpactEffect> impactEffects_;
     std::optional<AircraftInstance> aircraft_;
     std::optional<AircraftCrashSystem> crashes_;

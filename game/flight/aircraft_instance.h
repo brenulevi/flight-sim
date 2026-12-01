@@ -46,6 +46,7 @@ public:
     std::optional<VoxelHit> traceProjectile(glm::vec3 start, glm::vec3 end,
                                            const BodyState& previous, const BodyState& current) const;
     void projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius);
+    bool collisionImpact(glm::vec3 localPoint, glm::vec3 normal, float closingSpeed, float energy);
     // Pass the terrain colliders so contact is handed to the crush model while they lag an edit.
     void beforeStep(float seconds, const TerrainCollision* collision = nullptr);
     void afterStep();
@@ -67,6 +68,7 @@ public:
 
 private:
     std::array<glm::quat,7> rotations() const;
+    std::vector<AircraftVoxel> cutVoxels(glm::vec3 localPoint, float radius, const std::array<glm::quat,7>& parts);
     void setCrushing(bool crushing);
     void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
     void syncCollider();

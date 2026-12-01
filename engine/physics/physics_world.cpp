@@ -6,6 +6,7 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -167,10 +168,69 @@ struct PhysicsWorld::Impl : JPH::ContactListener
         removeBody(id);
     }
 
+    void recordDynamicImpact(const JPH::Body& first, const JPH::Body& second,
+                             const JPH::ContactManifold& contact)
+    {
+        const auto count = contact.mRelativeContactPointsOn1.size();
+        if (count == 0) return;
+        JPH::Vec3 firstOffset = JPH::Vec3::sZero();
+        JPH::Vec3 secondOffset = JPH::Vec3::sZero();
+        for (JPH::uint i = 0; i < count; ++i)
+        {
+            firstOffset += contact.mRelativeContactPointsOn1[i];
+            secondOffset += contact.mRelativeContactPointsOn2[i];
+        }
+        const auto firstPoint = contact.mBaseOffset + firstOffset / float(count);
+        const auto secondPoint = contact.mBaseOffset + secondOffset / float(count);
+        const auto normal = contact.mWorldSpaceNormal;
+        const auto localContact = [](const JPH::Body& body, JPH::RVec3Arg point, JPH::SubShapeID subShape) {
+            const auto* shape = body.GetShape();
+            JPH::SubShapeID remainder;
+            const auto child = shape->GetSubShapeTransformedShape(subShape, JPH::Vec3::sZero(),
+                JPH::Quat::sIdentity(), JPH::Vec3::sOne(), remainder);
+            // A swept contact point can be ahead of the body's current pose.
+            const auto local = JPH::Vec3(body.GetInverseCenterOfMassTransform() * point);
+            return child.GetWorldSpaceBounds().GetClosestPoint(local);
+        };
+        const auto firstLocal = localContact(first, firstPoint, contact.mSubShapeID1);
+        const auto secondLocal = localContact(second, secondPoint, contact.mSubShapeID2);
+        const auto firstArm = first.GetRotation() * firstLocal;
+        const auto secondArm = second.GetRotation() * secondLocal;
+        const auto firstVelocity = first.GetLinearVelocity() + first.GetAngularVelocity().Cross(firstArm);
+        const auto secondVelocity = second.GetLinearVelocity() + second.GetAngularVelocity().Cross(secondArm);
+        const float speed = (firstVelocity - secondVelocity).Dot(normal);
+        // Discrete collision detection can report separated shapes before they would hit.
+        const float separation = JPH::Vec3(secondPoint - firstPoint).Dot(normal);
+        if (speed <= 0.0f || separation > speed * physicsStep) return;
+
+        const auto inverseContactMass = [&](const JPH::Body& body, JPH::Vec3Arg arm) {
+            const auto axis = arm.Cross(normal);
+            return body.GetMotionProperties()->GetInverseMass() +
+                   axis.Dot(body.GetInverseInertia().Multiply3x3(axis));
+        };
+        const float energy = 0.5f * speed * speed /
+            (inverseContactMass(first, firstArm) + inverseContactMass(second, secondArm));
+        const DynamicImpact impact{
+            static_cast<entt::entity>(first.GetUserData() - 1),
+            static_cast<entt::entity>(second.GetUserData() - 1),
+            fromVector(firstLocal + first.GetShape()->GetCenterOfMass()),
+            fromVector(secondLocal + second.GetShape()->GetCenterOfMass()),
+            fromVector(JPH::Vec3(secondPoint + (firstPoint - secondPoint) * 0.5f)),
+            fromVector(normal), speed, energy};
+        // Compound shapes can report several manifolds for the same encounter.
+        const auto previous = std::ranges::find_if(dynamicImpacts, [&](const DynamicImpact& other) {
+            return impact.first == other.first && impact.second == other.second;
+        });
+        if (previous == dynamicImpacts.end()) dynamicImpacts.push_back(impact);
+        else if (energy > previous->energy) *previous = impact;
+    }
+
     // Physics uses JobSystemSingleThreaded. Record contacts here and handle them after Update returns.
     void OnContactAdded(const JPH::Body& first, const JPH::Body& second,
                         const JPH::ContactManifold& contact, JPH::ContactSettings& settings) override
     {
+        if (first.GetUserData() && second.GetUserData() && !settings.mIsSensor)
+            recordDynamicImpact(first, second, contact);
         if (!responses.empty() && (first.IsStatic() || second.IsStatic()))
         {
             const auto& moving = first.IsStatic() ? second : first;
@@ -240,6 +300,8 @@ struct PhysicsWorld::Impl : JPH::ContactListener
         body.mRestitution = properties.restitution;
         body.mLinearDamping = properties.damping;
         body.mAngularDamping = properties.damping;
+        if (properties.reportDynamicImpacts)
+            body.mUserData = static_cast<JPH::uint64>(entt::to_integral(entity)) + 1;
         const auto id = addBody(body, JPH::EActivation::Activate);
         try
         {
@@ -278,6 +340,7 @@ struct PhysicsWorld::Impl : JPH::ContactListener
     JPH::PhysicsSystem system;
     JPH::BodyID watchedBody;
     std::optional<StaticImpact> staticImpact;
+    std::vector<DynamicImpact> dynamicImpacts;
     std::unordered_map<JPH::uint32, StaticContactResponse> responses;
     entt::scoped_connection bodyDestroyed;
     float accumulatedTime = 0.0f;
@@ -381,6 +444,11 @@ void PhysicsWorld::watchStaticImpacts(entt::entity entity)
 std::optional<StaticImpact> PhysicsWorld::takeStaticImpact()
 {
     return std::exchange(impl_->staticImpact, std::nullopt);
+}
+
+std::span<const DynamicImpact> PhysicsWorld::dynamicImpacts() const
+{
+    return impl_->dynamicImpacts;
 }
 
 void PhysicsWorld::setStaticContactResponse(entt::entity entity, const StaticContactResponse& response)
@@ -492,6 +560,7 @@ bool PhysicsWorld::update(float deltaSeconds, const std::function<void(float)>& 
         {
             beforeStep(physicsStep);
         }
+        impl_->dynamicImpacts.clear();
         const auto errors = impl_->system.Update(physicsStep, 1, &impl_->allocator, &impl_->jobs);
         if (errors != JPH::EPhysicsUpdateError::None)
         {

@@ -5,6 +5,7 @@
 #include <entt/entity/registry.hpp>
 #include <glm/geometric.hpp>
 #include "flight/aircraft_structure.h"
+#include "flight/flight_world.h"
 #include "terrain/terrain_collision.h"
 #include "effects/aircraft_debris.h"
 
@@ -223,6 +224,68 @@ namespace
         std::cout<<"Fatal dive scatters "<<total<<" individual voxels without rigid bodies\n";
     }
 
+    void aircraftCollisions()
+    {
+        entt::registry entities;
+        FlightWorld world(entities, FlightWorldMode::dedicated);
+        auto& first = world.addPeerAircraft(1);
+        auto& second = world.addPeerAircraft(2);
+        const auto intact = first.structure().count();
+        const auto reverse = glm::angleAxis(glm::pi<float>(), glm::vec3{0,1,0});
+        const auto collide = [&](float speed) {
+            world.resetPeerAircraft(1);
+            world.resetPeerAircraft(2);
+            world.clearImpactEffects();
+            first.state().aim = {0,0,-1};
+            second.state().aim = {0,0,1};
+            first.state().throttle = first.state().enginePower = 0;
+            second.state().throttle = second.state().enginePower = 0;
+            world.physics().resetBody(first.entity(), {{0,1500,4}}, {0,0,-speed}, {});
+            world.physics().resetBody(second.entity(), {{0,1500,-4}, reverse}, {0,0,speed}, {});
+            bool contacted = false;
+            for (int step = 0; step < 60; ++step)
+            {
+                world.update(PhysicsWorld::fixedStep);
+                if (!world.physics().dynamicImpacts().empty())
+                {
+                    require(world.physics().dynamicImpacts().size() == 1,
+                            "Compound aircraft collision reported duplicate impacts for the pair");
+                    contacted = true;
+                }
+                if (contacted && world.bodyState(first).linearVelocity.z > -speed * 0.8f) break;
+            }
+            require(contacted, "Aircraft collision did not report an impact");
+            require(world.bodyState(first).linearVelocity.z > -speed * 0.8f,
+                    "Aircraft contact did not slow the first body");
+            return std::array{intact - first.structure().count(), intact - second.structure().count()};
+        };
+        const auto bump = collide(1.0f);
+        require(bump[0] == 0 && bump[1] == 0 && world.impactEffects().empty(),
+                "Low-energy body contact damaged an aircraft");
+        const auto moderate = collide(16.0f);
+        require(moderate[0] > 0 && moderate[1] > 0 && world.impactEffects().size() == 1,
+                "Aircraft collision did not damage both airframes or report an impact");
+        const auto hard = collide(125.0f);
+        require(hard[0] > moderate[0] && hard[1] > moderate[1],
+                "Higher contact energy did not remove more voxels from both aircraft");
+        require(first.state().currentMass < Aircraft::mass && second.state().currentMass < Aircraft::mass,
+                "Collision damage did not update both aircraft masses");
+
+        world.resetPeerAircraft(1);
+        world.resetPeerAircraft(2);
+        const auto vertical = glm::angleAxis(glm::half_pi<float>(), glm::vec3{1,0,0});
+        first.state().aim = {0,0,-1};
+        second.state().aim = {0,1,0};
+        world.physics().resetBody(first.entity(), {{0,1500,6}}, {0,0,-180}, {});
+        world.physics().resetBody(second.entity(), {{0,1500,0}, vertical}, {}, {});
+        for (int step = 0; step < 12 && !second.state().crashed; ++step)
+            world.update(PhysicsWorld::fixedStep);
+        require(second.state().crashed && second.debrisCount() > 0,
+                "A high-energy strike to the center of the fuselage did not break the aircraft apart");
+        require(world.terrain().chunkRevision(Terrain::chunkAt(0,0)) == 0,
+                "Midair collision edited the terrain below it");
+    }
+
     void boundedCatchUp()
     {
         entt::registry entities;
@@ -242,7 +305,7 @@ int main()
 {
     try
     {
-        meshingAndConnectivity(); progressiveDamage(); aerodynamicConsequences(); shapeReplacement(); physicalWingtipContact(); sustainedFlight(); fatalDestruction(); boundedCatchUp();
+        meshingAndConnectivity(); progressiveDamage(); aerodynamicConsequences(); shapeReplacement(); physicalWingtipContact(); sustainedFlight(); fatalDestruction(); aircraftCollisions(); boundedCatchUp();
         std::cout<<"Voxel meshing, structural damage, flight consequences, and mass updates passed\n";
         return EXIT_SUCCESS;
     }

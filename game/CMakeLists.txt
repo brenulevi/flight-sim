@@ -8,6 +8,7 @@ add_library(mine-flight-game STATIC
     voxel/voxel_grid.cpp
     flight/aircraft_crash.cpp
     flight/flight_assets.cpp
+    flight/flight_audio.cpp
     flight/flight_camera.cpp
     flight/flight_controls.cpp
     flight/flight_world.cpp
@@ -28,9 +29,10 @@ add_library(mine-flight-game STATIC
     terrain/terrain_streamer.cpp
 )
 target_include_directories(mine-flight-game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(mine-flight-game PUBLIC engine Threads::Threads PRIVATE engine-net)
+target_link_libraries(mine-flight-game PUBLIC engine Threads::Threads PRIVATE engine-net engine-audio)
 target_compile_definitions(mine-flight-game PRIVATE
     MINE_FLIGHT_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    MINE_FLIGHT_AUDIO_DIR="${CMAKE_CURRENT_BINARY_DIR}/audio"
     MINE_FLIGHT_TEXTURE_DIR="${CMAKE_CURRENT_BINARY_DIR}/textures"
 )
 
@@ -48,6 +50,10 @@ endforeach()
 
 foreach(texture IN ITEMS wood_0066_color_1k.jpg wood_0066_roughness_1k.jpg)
     configure_file("assets/textures/${texture}" "textures/${texture}" COPYONLY)
+endforeach()
+
+foreach(clip IN ITEMS propeller.wav wind.wav gun.wav dirt_hit.wav metal_hit.wav crash.wav)
+    configure_file("assets/audio/${clip}" "audio/${clip}" COPYONLY)
 endforeach()
 
 # Voxel destruction runs every physics step during a crash. At -O0 the glm-heavy
