@@ -39,7 +39,7 @@ namespace
 
 }
 
-void FlightControls::update(Aircraft& airplane, const glm::quat& orientation, const PerspectiveCamera& camera, const Input& input,
+void FlightControls::update(Aircraft& airplane, const PerspectiveCamera& camera, const Input& input,
                             float deltaSeconds, const glm::vec2& mouse, int width, int height) const
 {
     if (airplane.crashed)
@@ -48,15 +48,9 @@ void FlightControls::update(Aircraft& airplane, const glm::quat& orientation, co
     }
     airplane.manualRoll = keyAxis(input, GLFW_KEY_D, GLFW_KEY_A);
     airplane.manualPitch = keyAxis(input, GLFW_KEY_S, GLFW_KEY_W);
-    const bool wasKeyboardSteering = airplane.keyboardSteering;
-    airplane.keyboardSteering = input.key(GLFW_KEY_A).down || input.key(GLFW_KEY_D).down ||
-                                input.key(GLFW_KEY_W).down || input.key(GLFW_KEY_S).down;
-    if (!airplane.keyboardSteering && wasKeyboardSteering)
-    {
-        // Keep the nose direction at release. This frame may contain mouse motion from before release.
-        airplane.aim = orientation * glm::vec3{0, 0, -1};
-    }
-    else if (!airplane.keyboardSteering && !input.key(GLFW_KEY_C).down && !input.key(GLFW_KEY_C).released)
+    airplane.manualYaw = keyAxis(input, GLFW_KEY_E, GLFW_KEY_Q);
+    airplane.keyboardSteering = airplane.manualPitch != 0.0f || airplane.manualYaw != 0.0f;
+    if (!input.key(GLFW_KEY_C).down && !input.key(GLFW_KEY_C).released)
     {
         // Mouse motion belongs to the camera during free look, including the release frame.
         const glm::vec2 arrows{keyAxis(input, GLFW_KEY_RIGHT, GLFW_KEY_LEFT), keyAxis(input, GLFW_KEY_UP, GLFW_KEY_DOWN)};

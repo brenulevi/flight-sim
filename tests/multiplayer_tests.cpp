@@ -68,7 +68,7 @@ namespace
                     continue;
                 }
                 if (size < 5) continue;
-                const auto message = packet[4]; // MF02 message type
+                const auto message = packet[4]; // Message type follows the protocol ID.
                 if (message == 5 && !std::exchange(droppedDamage_, true)) continue;
                 if (message == 6 && !std::exchange(droppedTerrain_, true)) continue;
                 socket_.send(client_, packet);
@@ -125,6 +125,16 @@ namespace
 
         auto& ai = *authority.aiAircraft();
         auto& plane = clientWorld.aircraft();
+        plane.state().manualYaw = 1.0f;
+        plane.state().keyboardSteering = true;
+        advance(update, [&] {
+            return authorityEntities.get<Aircraft>(shooter).manualYaw == 1.0f && plane.state().surfaces.rudder > 0.05f;
+        }, "Client rudder input did not reach the authority and replicate its deflection");
+        plane.state().manualYaw = 0.0f;
+        plane.state().keyboardSteering = false;
+        advance(update, [&] { return authorityEntities.get<Aircraft>(shooter).manualYaw == 0.0f; },
+                "Client rudder release did not reach the authority");
+
         const auto intactVoxels = ai.structure().count();
         const auto intactMesh = clientEntities.get<MeshRenderer>(aiReplica).mesh;
         const auto aim = glm::vec3{0, 0, -1};

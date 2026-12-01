@@ -75,5 +75,5 @@ void AircraftAutopilot::update(Aircraft& aircraft, const BodyState& body, const 
     aircraft.aim = glm::normalize(heading + worldUp * (climb / std::max(horizontalSpeed, 25.0f)));
     aircraft.throttle = slow || low ? 1.0f : std::clamp(0.65f + (cruiseSpeed - speed) * 0.06f + climb * 0.035f, 0.15f, 1.0f);
     aircraft.keyboardSteering = false;
-    aircraft.manualRoll = aircraft.manualPitch = 0;
+    aircraft.manualRoll = aircraft.manualPitch = aircraft.manualYaw = 0;
 }

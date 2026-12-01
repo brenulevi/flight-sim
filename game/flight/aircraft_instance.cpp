@@ -441,7 +441,7 @@ void AircraftInstance::obliterate(const BodyState& body, std::vector<AircraftFra
     aircraft.crashed=aircraft.obliterated=true;
     aircraft.currentMass=0;
     aircraft.enginePower=aircraft.throttle=0;
-    aircraft.manualPitch=aircraft.manualRoll=0;
+    aircraft.manualPitch=aircraft.manualRoll=aircraft.manualYaw=0;
     aircraft.recovering=false;
     aircraft.surfaces={};
     aircraft.integrity=AircraftIntegrity{};

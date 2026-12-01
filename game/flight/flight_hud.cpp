@@ -244,7 +244,7 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
     std::snprintf(value, sizeof(value), "%+.1f M/S", telemetry.verticalSpeed);
     hud.centeredText(altitude + glm::vec2{0, 29}, value, 1.45f, phosphor);
 
-    const auto aim = projectDirection(viewProjection, aircraft.steeringDirection(orientation), canvas);
+    const auto aim = projectDirection(viewProjection, aircraft.aim, canvas);
     hud.outline(HudLayout::circle(aim, 15.5f), 1.35f, telemetry.stalled || targetLocked ? warning : gold);
     const auto forward = projectDirection(viewProjection, nose, canvas);
     hud.line(forward - glm::vec2{5, 0}, forward + glm::vec2{5, 0}, 1.4f, phosphor);

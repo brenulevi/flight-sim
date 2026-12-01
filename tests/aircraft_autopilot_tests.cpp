@@ -24,10 +24,10 @@ namespace
         body.transform.position = {0, pilot.cruiseAltitude(), 0};
         body.linearVelocity = {0, 0, -55};
         Aircraft aircraft;
-        aircraft.manualPitch = aircraft.manualRoll = 1;
+        aircraft.manualPitch = aircraft.manualRoll = aircraft.manualYaw = 1;
         aircraft.keyboardSteering = true;
         pilot.update(aircraft, body, terrain);
-        require(!aircraft.keyboardSteering && aircraft.manualPitch == 0 && aircraft.manualRoll == 0,
+        require(!aircraft.keyboardSteering && aircraft.manualPitch == 0 && aircraft.manualRoll == 0 && aircraft.manualYaw == 0,
                 "Autopilot retained manual control inputs");
         require(aircraft.aim.x > 0 && std::abs(aircraft.aim.y) < 0.001f, "Patrol did not begin with a level right turn");
 

@@ -61,6 +61,7 @@ struct Aircraft
     glm::vec3 aim{0.0f, 0.0f, -1.0f};
     float manualPitch = 0.0f;
     float manualRoll = 0.0f;
+    float manualYaw = 0.0f;
     float throttle = 0.65f;
     float enginePower = 0.65f;
     float stallAimPitch = 0.0f;

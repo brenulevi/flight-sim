@@ -4,7 +4,10 @@
 #include <iostream>
 #include <stdexcept>
 
+#include <entt/entity/registry.hpp>
+
 #include "flight/flight_model.h"
+#include "flight/aircraft_structure.h"
 
 namespace
 {
@@ -48,6 +51,80 @@ namespace
             }
         }
     }
+
+    void descendingAimTurnsDuringRollIn()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        const Transform start{{0, 1000, 0}, glm::angleAxis(glm::radians(1.8f), glm::vec3{1, 0, 0})};
+        entities.emplace<Transform>(entity, start);
+        Aircraft aircraft;
+        structure.updateAircraft(aircraft);
+        physics.attachCompound(entity, structure.colliders(), Aircraft::mass, {.damping = 0});
+        aircraft.aerodynamicReferenceCenter = physics.bodyState(entity).centerOfMass;
+        for (const float side : {1.0f, -1.0f, 0.0f})
+        {
+            physics.resetBody(entity, start, {0, 0, -55}, glm::vec3{0});
+            aircraft.surfaces = {};
+            aircraft.telemetry = {};
+            aircraft.recovering = false;
+            const float yaw = side * glm::radians(35.0f);
+            const float pitch = glm::radians(-40.0f);
+            aircraft.aim = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+            constexpr int stepsPerSecond = static_cast<int>(1.0f / PhysicsWorld::fixedStep + 0.5f);
+            const auto stepFlight = [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); };
+            for (int step = 0; step < stepsPerSecond; ++step)
+            {
+                physics.update(PhysicsWorld::fixedStep, stepFlight);
+            }
+            const auto body = physics.bodyState(entity);
+            const float heading = std::atan2(body.linearVelocity.x, -body.linearVelocity.z);
+            const auto right = body.transform.rotation * glm::vec3{1, 0, 0};
+            require(body.linearVelocity.y < -0.5f, "A below-horizon aim did not descend");
+            if (side == 0.0f)
+            {
+                require(std::abs(heading) < glm::radians(1.0f) && std::abs(right.y) < 0.02f,
+                        "A straight descent banked or changed heading");
+            }
+            else
+            {
+                require(-right.y * side > 0.5f, "A diagonal descent failed to bank into the turn");
+                require(heading * side > glm::radians(3.0f), "A diagonal descent dove before turning toward the aim");
+            }
+            for (int step = 0; step < 5 * stepsPerSecond; ++step)
+            {
+                physics.update(PhysicsWorld::fixedStep, stepFlight);
+            }
+            const auto track = glm::normalize(physics.bodyState(entity).linearVelocity);
+            require(std::abs(std::atan2(track.x, -track.z) - yaw) < glm::radians(5.0f),
+                    "The descending flight path did not converge on the target heading");
+            require(std::abs(std::asin(track.y) - pitch) < glm::radians(8.0f),
+                    "The descending flight path did not converge on the target pitch");
+        }
+    }
+
+    void manualRudderControlsYaw()
+    {
+        const BodyState body{.linearVelocity = {0, 0, -55}};
+        for (const float side : {-1.0f, 1.0f})
+        {
+            Aircraft aircraft;
+            aircraft.keyboardSteering = true;
+            aircraft.manualYaw = side;
+            const auto commanded = calculateFlightForces(body, aircraft, PhysicsWorld::fixedStep);
+            require(commanded.surfaces.rudder * side > 0.05f && commanded.torque.y * side < -1.0f,
+                    "Manual rudder did not yaw the nose in the commanded direction");
+
+            aircraft.manualYaw = 0.0f;
+            aircraft.keyboardSteering = false;
+            aircraft.surfaces = commanded.surfaces;
+            const auto released = calculateFlightForces(body, aircraft, PhysicsWorld::fixedStep);
+            require(std::abs(released.surfaces.rudder) < std::abs(commanded.surfaces.rudder),
+                    "The rudder did not return toward neutral after release");
+        }
+    }
 }
 
 int main()
@@ -55,7 +132,9 @@ int main()
     try
     {
         diagonalAimKeepsRollAuthority();
-        std::cout << "Diagonal flight aim preserves left and right roll authority\n";
+        descendingAimTurnsDuringRollIn();
+        manualRudderControlsYaw();
+        std::cout << "Flight aim and manual rudder checks passed\n";
         return EXIT_SUCCESS;
     }
     catch (const std::exception& error)

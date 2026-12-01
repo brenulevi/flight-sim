@@ -354,12 +354,43 @@ namespace
         require(animated == 4, "Control surface animation did not update four entity transforms");
 
         FlightControls controls;
-        aircraft.state().keyboardSteering = true;
-        controls.update(aircraft.state(), aircraft.transform().rotation, camera.camera(), window.input(),
-                        1.0f/60, glm::vec2{0}, 320,240);
-        const auto nose = aircraft.transform().rotation * glm::vec3{0,0,-1};
-        require(!aircraft.state().keyboardSteering && glm::length(aircraft.state().aim - nose) < 0.0001f,
-                "Releasing keyboard steering lost the airplane nose direction");
+        const auto handle = glfwGetCurrentContext();
+        const auto key = glfwSetKeyCallback(handle, nullptr);
+        require(key != nullptr, "Window is missing its keyboard callback");
+        glfwSetKeyCallback(handle, key);
+        const auto updateControls = [&](glm::vec2 mouse = {}) {
+            window.pollEvents();
+            controls.update(aircraft.state(), camera.steeringCamera(), window.input(), 1.0f/60, mouse, 320, 240);
+        };
+        const auto rotation = aircraft.transform().rotation;
+        const auto nose = rotation * glm::vec3{0,0,-1};
+        auto& state = aircraft.state();
+        const auto originalAim = state.aim;
+        key(handle, GLFW_KEY_D, 0, GLFW_PRESS, 0);
+        updateControls({25, 0});
+        require(state.manualRoll == 1.0f && !state.keyboardSteering && state.aim != originalAim &&
+                state.steeringDirection(rotation) == state.aim,
+                "Manual roll interrupted cursor steering");
+
+        for (const int overrideKey : {GLFW_KEY_S, GLFW_KEY_Q})
+        {
+            const auto aimBeforeOverride = state.aim;
+            key(handle, overrideKey, 0, GLFW_PRESS, 0);
+            updateControls({20, 0});
+            require(state.keyboardSteering && state.steeringDirection(rotation) == nose && state.aim != aimBeforeOverride,
+                    "Pitch or rudder did not override steering while keeping the cursor movable");
+            const auto queuedAim = state.aim;
+            key(handle, GLFW_KEY_C, 0, GLFW_PRESS, 0);
+            key(handle, overrideKey, 0, GLFW_RELEASE, 0);
+            updateControls({25, 0});
+            require(!state.keyboardSteering && state.manualRoll == 1.0f && state.steeringDirection(rotation) == queuedAim,
+                    "Releasing an override during free look did not restore the stored cursor target");
+            key(handle, GLFW_KEY_C, 0, GLFW_RELEASE, 0);
+            updateControls();
+        }
+        key(handle, GLFW_KEY_D, 0, GLFW_RELEASE, 0);
+        updateControls();
+        state.aim = originalAim;
 
         SceneEnvironment environment;
         environment.ambientLight = glm::vec3{0.48f};

@@ -28,7 +28,7 @@ namespace
     constexpr std::uint32_t localHostId = 1;
     constexpr auto maxAircraft = maxPilots + 1;
     constexpr std::uint32_t aiId = 0xffffffff;
-    constexpr std::uint32_t protocol = 0x4d463032; // MF02
+    constexpr std::uint32_t protocol = 0x4d463033; // MF03
     constexpr std::size_t headerBytes = 13; // protocol, message type and client token
     constexpr std::size_t terrainBatch = (maxPacketSize - headerBytes - 5) / 16;
     constexpr std::size_t terrainPacketsPerSnapshot = 4;
@@ -259,7 +259,7 @@ namespace
             {
                 const auto nose = snapshot.body.transform.rotation * glm::vec3{0, 0, -1};
                 state.aim = glm::normalize(glm::vec3{nose.x, 0, nose.z});
-                state.manualPitch = state.manualRoll = 0;
+                state.manualPitch = state.manualRoll = state.manualYaw = 0;
                 state.keyboardSteering = false;
                 state.throttle = snapshot.throttle;
             }
@@ -377,6 +377,7 @@ struct FlightHost::Impl
         const auto aim = packet.vector();
         const float pitch = packet.real();
         const float roll = packet.real();
+        const float yaw = packet.real();
         const float throttle = packet.real();
         const auto flags = packet.byte();
         const auto terrainAck = packet.integer();
@@ -387,7 +388,7 @@ struct FlightHost::Impl
             damageAcks[i] = {packet.integer(), packet.integer(), packet.integer()};
         const float aimLength = glm::length(aim);
         if (!packet.finished() || aimLength < 0.95f || aimLength > 1.05f || std::abs(pitch) > 1 ||
-            std::abs(roll) > 1 || throttle < 0 || throttle > 1 || flags > 7) return;
+            std::abs(roll) > 1 || std::abs(yaw) > 1 || throttle < 0 || throttle > 1 || flags > 7) return;
 
         if (!newer(sequence, pilot.inputSequence)) return;
         pilot.inputSequence = sequence;
@@ -410,6 +411,7 @@ struct FlightHost::Impl
         state.aim = aim / aimLength;
         state.manualPitch = pitch;
         state.manualRoll = roll;
+        state.manualYaw = yaw;
         state.throttle = throttle;
         state.keyboardSteering = (flags & 1) != 0;
     }
@@ -813,6 +815,7 @@ void FlightClient::sendControls(float seconds)
         packet.vector(state.aim);
         packet.real(state.manualPitch);
         packet.real(state.manualRoll);
+        packet.real(state.manualYaw);
         packet.real(state.throttle);
         packet.byte((state.keyboardSteering ? 1 : 0) | (impl_->reset ? 2 : 0) | (impl_->trigger ? 4 : 0));
         packet.integer(impl_->terrainApplied);

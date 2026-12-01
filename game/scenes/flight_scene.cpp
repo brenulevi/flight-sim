@@ -125,7 +125,7 @@ void FlightScene::update(const SceneUpdate& frame)
         }
         camera_.updateLookAround(frame.cursorCaptured && input.key(GLFW_KEY_C).down && !aircraft.state().crashed,
                                   frame.deltaSeconds, mouse);
-        controls_.update(aircraft.state(), aircraft.transform().rotation, camera_.steeringCamera(), input, frame.deltaSeconds, mouse,
+        controls_.update(aircraft.state(), camera_.steeringCamera(), input, frame.deltaSeconds, mouse,
                          frame.inputWidth, frame.inputHeight);
     }
     else
@@ -151,7 +151,7 @@ void FlightScene::update(const SceneUpdate& frame)
     if (frame.cursorCaptured && frame.inputWidth > 0 && frame.inputHeight > 0 &&
         input.mouseButton(GLFW_MOUSE_BUTTON_MIDDLE).pressed)
     {
-        const auto aim = camera_.flying() ? aircraft.state().steeringDirection(aircraft.transform().rotation) : camera_.forward();
+        const auto aim = camera_.flying() ? aircraft.state().aim : camera_.forward();
         const float aspect = frame.inputHeight > 0 ? static_cast<float>(frame.inputWidth) / frame.inputHeight : 1.0f;
         targeting_.designate(entities_, aircraft.entity(), camera_.camera().position(), aim,
                              camera_.camera().projection(aspect) * camera_.camera().view(),

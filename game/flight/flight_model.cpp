@@ -38,7 +38,9 @@ namespace
         const float bankAssistWeight = aircraft.manualRoll == 0.0f ? 1.0f : 0.20f;
         const float rollCommand = aircraft.manualRoll * glm::radians(26.0f) + assist.aileron * bankAssistWeight;
         const float aileron = std::clamp(rollCommand, -glm::radians(27.0f), glm::radians(27.0f));
-        const float rudder = std::clamp(assist.rudder, -glm::radians(26.0f), glm::radians(26.0f));
+        const float yawAssistWeight = aircraft.manualYaw == 0.0f ? 1.0f : 0.20f;
+        const float yawCommand = aircraft.manualYaw * glm::radians(25.0f) + assist.rudder * yawAssistWeight;
+        const float rudder = std::clamp(yawCommand, -glm::radians(26.0f), glm::radians(26.0f));
         const float response = 1.0f - std::exp(-seconds / 0.048f);
         return {std::lerp(aircraft.surfaces.elevator, elevator, response),
                 std::lerp(aircraft.surfaces.aileron, aileron, response),
@@ -154,7 +156,13 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     float desiredBank = std::clamp(bankCommand, -bankWithReserve, bankWithReserve);
     const float liftUp = std::clamp(liftDirection.y / std::max(0.2f, std::cos(pathAngle)), 0.45f, 1.0f);
     const float predictedLiftUp = std::lerp(liftUp, std::min(liftUp, std::cos(desiredBank)), 0.5f);
-    const float desiredLift = mass * pathAcceleration / predictedLiftUp;
+    // Keep positive lift in a steep descending turn so banking redirects the flight path.
+    // Partial weight support still lets the airplane descend while it rolls in.
+    const float turnWeight = aircraft.keyboardSteering || aircraft.recovering ? 0.0f :
+        glm::smoothstep(glm::radians(12.0f), glm::radians(50.0f), std::abs(desiredBank));
+    const float descentSupport = 0.5f * gravity * std::cos(pathAngle);
+    const float verticalLiftDemand = std::lerp(pathAcceleration, std::max(pathAcceleration, descentSupport), turnWeight);
+    const float desiredLift = mass * verticalLiftDemand / predictedLiftUp;
     float targetAlpha = std::clamp((desiredLift / std::max(pressureArea * wingFraction * std::cos(beta), 1.0f) - liftAtZeroAlpha) /
                                    liftSlope, -glm::radians(13.0f), glm::radians(25.0f));
 
