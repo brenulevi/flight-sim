@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "flight/flight_world.h"
-#include "udp_socket.h"
+#include "net/udp_socket.h"
 
 namespace
 {
@@ -70,7 +70,7 @@ namespace
         void real(float value) { integer(std::bit_cast<std::uint32_t>(value)); }
         void vector(glm::vec3 value) { real(value.x); real(value.y); real(value.z); }
 
-        void send(const FlightSocket& socket, FlightEndpoint endpoint) const
+        void send(const UdpSocket& socket, UdpEndpoint endpoint) const
         {
             socket.send(endpoint, std::span{bytes}.first(size));
         }
@@ -306,7 +306,7 @@ struct FlightHost::Impl
 {
     struct Peer
     {
-        FlightEndpoint endpoint;
+        UdpEndpoint endpoint;
         std::array<std::uint32_t, 2> token;
         AircraftInstance* aircraft;
         unsigned int slot;
@@ -319,7 +319,7 @@ struct FlightHost::Impl
     };
 
     FlightWorld& world;
-    FlightSocket socket;
+    UdpSocket socket;
     std::uint16_t port;
     bool localPilot;
     std::map<std::uint32_t, Peer> peers;
@@ -328,7 +328,7 @@ struct FlightHost::Impl
     std::uint32_t snapshotSequence = 0;
     float broadcastIn = 0;
 
-    void receive(FlightEndpoint from, Reader packet, Clock::time_point now)
+    void receive(UdpEndpoint from, Reader packet, Clock::time_point now)
     {
         if (packet.integer() != protocol) return;
         const auto type = static_cast<Message>(packet.byte());
@@ -485,7 +485,7 @@ struct FlightHost::Impl
 };
 
 FlightHost::FlightHost(FlightWorld& world, std::uint16_t port, bool localPilot)
-    : impl_(new Impl{world, FlightSocket{port}, port, localPilot, {}})
+    : impl_(new Impl{world, UdpSocket{port}, port, localPilot, {}})
 {
     impl_->port = impl_->socket.localPort();
     world.spawnAiAircraft();
@@ -506,7 +506,7 @@ void FlightHost::receive()
     std::array<std::uint8_t, maxPacketSize + 1> bytes;
     for (int i = 0; i < maxPacketsPerUpdate; ++i)
     {
-        FlightEndpoint from;
+        UdpEndpoint from;
         const auto size = impl_->socket.receive(from, bytes);
         if (size == 0) break;
         if (size <= maxPacketSize) impl_->receive(from, Reader{std::span{bytes}.first(size)}, now);
@@ -575,8 +575,8 @@ std::string FlightHost::status() const
 struct FlightClient::Impl
 {
     FlightWorld& world;
-    FlightSocket socket{0};
-    FlightEndpoint server;
+    UdpSocket socket{0};
+    UdpEndpoint server;
     std::string address;
     std::array<std::uint32_t, 2> token = connectionToken();
     Clock::time_point heard{};
@@ -767,7 +767,7 @@ struct FlightClient::Impl
 };
 
 FlightClient::FlightClient(FlightWorld& world, std::string_view address, std::uint16_t port)
-    : impl_(new Impl{world, FlightSocket{0}, FlightEndpoint::parse(address, port), std::string{address}})
+    : impl_(new Impl{world, UdpSocket{0}, UdpEndpoint::parse(address, port), std::string{address}})
 {
 }
 
@@ -785,7 +785,7 @@ bool FlightClient::receive(float seconds)
     std::array<std::uint8_t, maxPacketSize + 1> bytes;
     for (int i = 0; i < maxPacketsPerUpdate; ++i)
     {
-        FlightEndpoint from;
+        UdpEndpoint from;
         const auto size = impl_->socket.receive(from, bytes);
         if (size == 0) break;
         if (size <= maxPacketSize && from == impl_->server)

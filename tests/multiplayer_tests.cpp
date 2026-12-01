@@ -49,7 +49,7 @@ namespace
     class LossyLoopback
     {
     public:
-        explicit LossyLoopback(std::uint16_t port) : authority_(FlightEndpoint::parse("localhost", port)) {}
+        explicit LossyLoopback(std::uint16_t port) : authority_(UdpEndpoint::parse("localhost", port)) {}
 
         std::uint16_t port() const { return socket_.localPort(); }
         bool droppedBoth() const { return droppedDamage_ && droppedTerrain_; }
@@ -57,7 +57,7 @@ namespace
         void relay()
         {
             std::array<std::uint8_t, 1201> bytes;
-            FlightEndpoint from;
+            UdpEndpoint from;
             while (const auto size = socket_.receive(from, bytes))
             {
                 const auto packet = std::span{bytes}.first(size);
@@ -76,9 +76,9 @@ namespace
         }
 
     private:
-        FlightSocket socket_{0};
-        FlightEndpoint authority_;
-        FlightEndpoint client_;
+        UdpSocket socket_{0};
+        UdpEndpoint authority_;
+        UdpEndpoint client_;
         bool droppedDamage_ = false;
         bool droppedTerrain_ = false;
     };

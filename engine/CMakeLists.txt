@@ -1,3 +1,5 @@
+add_subdirectory(net)
+
 add_library(engine STATIC
     application.cpp
     scene/environment.cpp

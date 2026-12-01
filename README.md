@@ -111,6 +111,7 @@ engine/
   application.*      Window/renderer lifecycle and scene execution
   scene/             Scene interface, scene manager, and environment settings
   platform/          Window and input
+  net/               Standalone IPv4 UDP transport
   rendering/         Renderer, cameras, meshes, materials, and OpenGL resources
   ui/                UI canvas, bitmap text, and orthographic rendering
   particles/         Reusable particle simulation, billboard and instanced cube rendering
@@ -121,6 +122,7 @@ game/
   game.cpp           Startup settings, scene registration, and initial scene selection
   scenes/            Flight scene and material/lighting sandbox
   flight/            World simulation, aircraft parts, controls, camera, crash handling, and HUD
+  net/               Multiplayer protocol, replication, and dedicated server entry point
   terrain/           Generation, streaming, and terrain collision management
   voxel/             CPU voxel volumes, surface meshing, and collision box merging
   effects/           Impact particles
@@ -131,6 +133,11 @@ vendor/              Bundled GLAD and stb headers/source
 ```
 
 The `mine-flight` executable links `engine-entry`, which provides `main`, and `mine-flight-game`, which contains the game scenes and systems. Both use the `engine` static library. Tests and tools can link `engine` directly with their own entry points. Dependencies flow from game to engine to third-party libraries. The engine's include paths exclude the game directory, and it does not depend on game types or game assets. Headers stay beside their implementations.
+
+Consumers can add `engine/net` as a CMake subdirectory and link `engine-net` for
+nonblocking UDP sockets and IPv4 endpoints. The target builds independently of
+`engine` and its graphics dependencies. MineFlight uses it for both multiplayer
+modes. The session protocol and replication rules live in `game/net/`.
 
 Game rules belong in `game/`: aircraft controls and forces, camera behavior, terrain generation, crater behavior, and crash effects. `TerrainCollision` chooses nearby terrain chunks, uploads their geometry through the engine's static-mesh API, and refreshes colliders after craters. Physics owns the underlying bodies and removes them when their entities are destroyed. Keep `TerrainCollision` scoped inside the lifetimes of its registry, physics world, and terrain.
 

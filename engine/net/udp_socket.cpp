@@ -21,7 +21,7 @@ namespace
     using AddressLength = socklen_t;
 #endif
 
-    sockaddr_in socketAddress(FlightEndpoint endpoint)
+    sockaddr_in socketAddress(UdpEndpoint endpoint)
     {
         sockaddr_in address{};
         address.sin_family = AF_INET;
@@ -31,7 +31,7 @@ namespace
     }
 }
 
-struct FlightSocket::Impl
+struct UdpSocket::Impl
 {
 #ifdef _WIN32
     SOCKET handle = INVALID_SOCKET;
@@ -70,43 +70,43 @@ struct FlightSocket::Impl
 #endif
 };
 
-FlightEndpoint FlightEndpoint::parse(std::string_view address, std::uint16_t port)
+UdpEndpoint UdpEndpoint::parse(std::string_view address, std::uint16_t port)
 {
     if (address == "localhost") address = "127.0.0.1";
     in_addr value{};
     const std::string ip{address};
     if (inet_pton(AF_INET, ip.c_str(), &value) != 1)
-        throw std::invalid_argument("Use an IPv4 address or localhost for --join");
+        throw std::invalid_argument("Expected an IPv4 address or localhost");
     return {value.s_addr, port};
 }
 
-FlightSocket::FlightSocket(std::uint16_t port) : impl_(std::make_unique<Impl>())
+UdpSocket::UdpSocket(std::uint16_t port) : impl_(std::make_unique<Impl>())
 {
-    if (!impl_->open()) throw std::runtime_error("Could not open a multiplayer UDP socket");
+    if (!impl_->open()) throw std::runtime_error("Could not open a UDP socket");
     const auto address = socketAddress({htonl(INADDR_ANY), port});
     if (bind(impl_->handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
-        throw std::runtime_error("Could not bind multiplayer UDP port " + std::to_string(port));
+        throw std::runtime_error("Could not bind UDP port " + std::to_string(port));
 }
 
-FlightSocket::~FlightSocket() = default;
+UdpSocket::~UdpSocket() = default;
 
-std::uint16_t FlightSocket::localPort() const
+std::uint16_t UdpSocket::localPort() const
 {
     sockaddr_in address{};
     AddressLength length = sizeof(address);
     if (getsockname(impl_->handle, reinterpret_cast<sockaddr*>(&address), &length) != 0)
-        throw std::runtime_error("Could not read the multiplayer UDP port");
+        throw std::runtime_error("Could not read the UDP port");
     return ntohs(address.sin_port);
 }
 
-void FlightSocket::send(FlightEndpoint to, std::span<const std::uint8_t> bytes) const
+void UdpSocket::send(UdpEndpoint to, std::span<const std::uint8_t> bytes) const
 {
     const auto address = socketAddress(to);
     sendto(impl_->handle, reinterpret_cast<const char*>(bytes.data()), static_cast<int>(bytes.size()), 0,
            reinterpret_cast<const sockaddr*>(&address), sizeof(address));
 }
 
-std::size_t FlightSocket::receive(FlightEndpoint& from, std::span<std::uint8_t> buffer) const
+std::size_t UdpSocket::receive(UdpEndpoint& from, std::span<std::uint8_t> buffer) const
 {
     sockaddr_in address{};
     AddressLength length = sizeof(address);

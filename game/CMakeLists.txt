@@ -22,17 +22,13 @@ add_library(mine-flight-game STATIC
     effects/impact_particles.cpp
     effects/aircraft_debris.cpp
     net/flight_session.cpp
-    net/udp_socket.cpp
     terrain/terrain.cpp
     terrain/terrain_lod.cpp
     terrain/terrain_collision.cpp
     terrain/terrain_streamer.cpp
 )
 target_include_directories(mine-flight-game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(mine-flight-game PUBLIC engine Threads::Threads)
-if(WIN32)
-    target_link_libraries(mine-flight-game PRIVATE ws2_32)
-endif()
+target_link_libraries(mine-flight-game PUBLIC engine Threads::Threads PRIVATE engine-net)
 target_compile_definitions(mine-flight-game PRIVATE
     MINE_FLIGHT_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
     MINE_FLIGHT_TEXTURE_DIR="${CMAKE_CURRENT_BINARY_DIR}/textures"
@@ -40,7 +36,7 @@ target_compile_definitions(mine-flight-game PRIVATE
 
 add_executable(mine-flight game.cpp)
 set_target_properties(mine-flight PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
-target_link_libraries(mine-flight PRIVATE engine-entry mine-flight-game)
+target_link_libraries(mine-flight PRIVATE engine-entry mine-flight-game engine-net)
 
 add_executable(mine-flight-server net/server_main.cpp)
 set_target_properties(mine-flight-server PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")

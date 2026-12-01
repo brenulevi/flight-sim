@@ -29,7 +29,7 @@ GameConfig configureGame(std::span<const std::string_view> arguments)
             mode = FlightWorldMode::client;
             address = arguments[1];
             if (arguments.size() == 3) port = parseFlightPort(arguments[2]);
-            FlightEndpoint::parse(address, port);
+            UdpEndpoint::parse(address, port);
         }
         else throw std::invalid_argument("Usage: mine-flight [--sandbox | --host [port] | --join <IPv4> [port]]");
     }

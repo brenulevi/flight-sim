@@ -1,0 +1,6 @@
+add_library(engine-net STATIC EXCLUDE_FROM_ALL udp_socket.cpp)
+target_compile_features(engine-net PUBLIC cxx_std_20)
+target_include_directories(engine-net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(WIN32)
+    target_link_libraries(engine-net PRIVATE ws2_32)
+endif()
