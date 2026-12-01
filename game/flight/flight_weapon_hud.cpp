@@ -93,7 +93,8 @@ void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const Flig
     std::snprintf(status,sizeof(status),"%.*s  %03d / %03d",static_cast<int>(weapon.name.size()),weapon.name.data(),
                   weapons.ammunition(),weapon.ammunition);
     text(canvas,{20,size.y-104},status,amber);
-    text(canvas,{20,size.y-85},weapons.ammunition()>0 ? "LMB: FIRE" : "EMPTY - R: REARM",white);
+    if (!weapons.reloadProgress())
+        text(canvas,{20,size.y-85},weapons.ammunition()>0 ? "LMB: FIRE   R: RELOAD" : "EMPTY - R: RELOAD",white);
     text(canvas,{20,size.y-66},target ? (solution ? "NOSE CROSS TO AIM RING" : "TARGET OUT OF GUN RANGE")
                                          : "MMB: LOCK FOR LEAD + DROP",white);
 }

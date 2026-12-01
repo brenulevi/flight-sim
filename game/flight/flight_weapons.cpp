@@ -16,7 +16,7 @@ FlightWeapons::FlightWeapons(WeaponDefinition weapon, bool renderEffects)
 void FlightWeapons::reset()
 {
     ammunition_ = weapon_.ammunition;
-    cooldown_ = hitFeedback_ = 0;
+    cooldown_ = hitFeedback_ = reloadRemaining_ = 0;
     fired_ = 0; trigger_ = false;
     projectiles_.clear();
     if (particles_) particles_->clear();
@@ -42,10 +42,17 @@ void FlightWeapons::emitImpact(glm::vec3 point, glm::vec3 normal, bool metal)
     }
 }
 
-void FlightWeapons::setReplicaState(int ammunition, float hitFeedback)
+void FlightWeapons::requestReload()
+{
+    if (ammunition_ < weapon_.ammunition && reloadRemaining_ <= 0)
+        reloadRemaining_ = reloadSeconds;
+}
+
+void FlightWeapons::setReplicaState(int ammunition, float hitFeedback, float reloadRemaining)
 {
     ammunition_ = ammunition;
     hitFeedback_ = hitFeedback;
+    reloadRemaining_ = reloadRemaining;
 }
 
 void FlightWeapons::emitMuzzle(const BodyState& shooter)
@@ -86,8 +93,18 @@ void FlightWeapons::step(float seconds, const BodyState& shooter, entt::entity o
 {
     if (seconds <= 0) return;
     stepEffects(seconds);
+    const bool reloading = reloadRemaining_ > 0;
+    if (reloading)
+    {
+        reloadRemaining_ = enabled ? std::max(0.0f, reloadRemaining_ - seconds) : 0.0f;
+        if (enabled && reloadRemaining_ <= 1e-5f)
+        {
+            reloadRemaining_ = 0;
+            ammunition_ = weapon_.ammunition;
+        }
+    }
     // Retain cadence when releasing/repressing the trigger; no click-rate exploit.
-    if (trigger_ && enabled && ammunition_ > 0 && cooldown_ <= 1e-6f && projectiles_.size() < 128)
+    if (trigger_ && enabled && !reloading && ammunition_ > 0 && cooldown_ <= 1e-6f && projectiles_.size() < 128)
     {
         const auto velocity = Ballistics::muzzleVelocity(shooter) +
                               shooter.transform.rotation * glm::vec3{0,0,-weapon_.muzzleSpeed};

@@ -31,7 +31,7 @@ FlightScene::FlightScene(FlightWorldMode mode, std::string_view address, std::ui
         const auto& pose = aircraft.transform();
         hud_.build(canvas, view.viewProjection(), view.width, view.height, aircraft.state(), pose.rotation,
                    pose.position.y - world_.terrain().heightAt(pose.position.x, pose.position.z),
-                   targeting_.target() != entt::null);
+                   targeting_.target() != entt::null, world_.weapons().reloadProgress());
     });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
         const auto& aircraft = world_.aircraft();
@@ -109,9 +109,9 @@ void FlightScene::update(const SceneUpdate& frame)
     if (input.key(GLFW_KEY_F4).pressed) camera_.toggle(aircraft.state(), aircraft.transform());
     camera_.setAimZoom(frame.cursorCaptured && input.key(GLFW_KEY_Z).down);
     const glm::vec2 mouse = frame.cursorCaptured ? glm::vec2(input.cursorDelta()) : glm::vec2{0};
-    if (camera_.flying())
+    if (input.key(GLFW_KEY_R).pressed)
     {
-        if (input.key(GLFW_KEY_R).pressed)
+        if (aircraft.state().crashed)
         {
             if (client_) client_->requestReset();
             else
@@ -120,9 +120,15 @@ void FlightScene::update(const SceneUpdate& frame)
                 else world_.resetAircraft();
                 targeting_.clear();
                 camera_.resetChase(aircraft.state().aim);
-                camera_.updateChase(aircraft.transform(), aircraft.state(), world_.crashPoint(), 0);
+                if (camera_.flying())
+                    camera_.updateChase(aircraft.transform(), aircraft.state(), world_.crashPoint(), 0);
             }
         }
+        else if (client_) client_->requestReload();
+        else world_.weapons().requestReload();
+    }
+    if (camera_.flying())
+    {
         camera_.updateLookAround(frame.cursorCaptured && input.key(GLFW_KEY_C).down && !aircraft.state().crashed,
                                   frame.deltaSeconds, mouse);
         controls_.update(aircraft.state(), aircraft.transform().rotation, camera_.steeringCamera(), input, frame.deltaSeconds, mouse,
@@ -131,7 +137,6 @@ void FlightScene::update(const SceneUpdate& frame)
     else
     {
         camera_.updateFree(input, frame.deltaSeconds, mouse);
-        if (input.key(GLFW_KEY_R).pressed) world_.dropCube(camera_.freePosition(), camera_.forward());
     }
     const bool trigger = camera_.flying() && frame.cursorCaptured && input.mouseButton(GLFW_MOUSE_BUTTON_LEFT).down;
     if (client_)

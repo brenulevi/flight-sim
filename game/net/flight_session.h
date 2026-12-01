@@ -37,6 +37,7 @@ public:
     bool receive(float seconds);
     void sendControls(float seconds);
     void requestReset();
+    void requestReload();
     void setTrigger(bool pressed);
     bool connected() const;
     std::string status() const;

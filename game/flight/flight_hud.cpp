@@ -188,7 +188,8 @@ struct HudLayout
 }
 
 void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, int height, const Aircraft& aircraft,
-                      const glm::quat& orientation, float altitudeAgl, bool targetLocked) const
+                      const glm::quat& orientation, float altitudeAgl, bool targetLocked,
+                      std::optional<float> reloadProgress) const
 {
     const float scale = std::min({width / 520.0f, height / 600.0f, 1.75f});
     const glm::vec2 canvas{width / scale, height / scale};
@@ -246,6 +247,17 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
 
     const auto aim = projectDirection(viewProjection, aircraft.pitchAimLocked ? nose : aircraft.aim, canvas);
     hud.outline(HudLayout::circle(aim, 15.5f), 1.35f, telemetry.stalled || targetLocked ? warning : gold);
+    if (reloadProgress)
+    {
+        constexpr float halfWidth = 34.0f;
+        const float center = std::clamp(aim.x, halfWidth + 4, canvas.x - halfWidth - 4);
+        const float top = aim.y + 39 < canvas.y ? aim.y + 22 : aim.y - 39;
+        hud.centeredText({center, top}, "RELOADING", 1.1f, gold);
+        const glm::vec2 bar{center - halfWidth, top + 11};
+        hud.rectangle(bar, {2 * halfWidth, 5}, shadow);
+        if (*reloadProgress > 0)
+            hud.rectangle(bar + glm::vec2{1,1}, {(2 * halfWidth - 2) * *reloadProgress, 3}, gold);
+    }
     const auto forward = projectDirection(viewProjection, nose, canvas);
     hud.line(forward - glm::vec2{5, 0}, forward + glm::vec2{5, 0}, 1.4f, phosphor);
     hud.line(forward - glm::vec2{0, 5}, forward + glm::vec2{0, 5}, 1.4f, phosphor);

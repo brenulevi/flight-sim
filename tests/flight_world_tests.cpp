@@ -56,7 +56,8 @@ namespace
         require(target.structure().count()<voxels && target.state().currentMass<Aircraft::mass,
                 "Gun hits did not remove AI aircraft structure and mass");
         require(player.structure().count()==ownVoxels,"Forward gun struck its own aircraft");
-        require(world.weapons().ammunition()<600 && target.voxelDebrisCount()>0,"Gun hits did not consume ammo or emit physical chips");
+        const auto capacity = world.weapons().definition().ammunition;
+        require(world.weapons().ammunition()<capacity && target.voxelDebrisCount()>0,"Gun hits did not consume ammo or emit physical chips");
         const auto pose=world.physics().bodyState(target.entity()).transform;
         PerspectiveCamera camera(glm::radians(64.0f),1,12000);
         const auto eye=pose.position+glm::vec3{8,5,18};
@@ -70,7 +71,7 @@ namespace
         require(glGetError()==GL_NO_ERROR,"Gun tracers or aircraft damage failed to render");
 
         world.resetAircraft();
-        require(world.weapons().ammunition()==600 && world.weapons().projectiles().empty(),"Restart did not rearm and clear rounds");
+        require(world.weapons().ammunition()==capacity && world.weapons().projectiles().empty(),"Restart did not rearm and clear rounds");
         const float top=world.terrain().heightAt(66,66);
         const auto down=glm::angleAxis(-glm::half_pi<float>(),glm::vec3{1,0,0});
         world.physics().resetBody(player.entity(),{{66,top+30,66},down},{0,0,0},{0,0,0});
@@ -86,7 +87,7 @@ namespace
         world.weapons().setTrigger(false);
         world.update(PhysicsWorld::fixedStep);
         world.resetAircraft();
-        require(!player.state().crashed && world.weapons().ammunition()==600,"Damaged shooter could not restart");
+        require(!player.state().crashed && world.weapons().ammunition()==capacity,"Damaged shooter could not restart");
         std::cout<<"Gun hits cut AI structure, emit chips, edit terrain, render, and rearm on restart\n";
     }
 
@@ -110,9 +111,9 @@ namespace
         glfwSetKeyCallback(handle, key);
         glfwSetCursorPosCallback(handle, cursor);
         auto position = window.input().cursorPosition();
-        const auto frame = [&] {
+        const auto frame = [&](float seconds = 0) {
             window.pollEvents();
-            scene.update({window.input(),0,0,true,960,540,scenes});
+            scene.update({window.input(),seconds,0,true,960,540,scenes});
         };
         const auto normalProjection = scene.camera().projection(960.0f/540);
         for (const float zoom : {1.5f,2.5f,1.0f})
@@ -172,6 +173,33 @@ namespace
         const auto right = scene.registry().get<Transform>(player).rotation * glm::vec3{1,0,0};
         require(glm::dot(aim - originalAim, right) > 0, "Camera return redirected mouse steering away from the chase frame");
         std::cout << "C free look preserves aim, ignores release-frame motion, renders, and resumes normal steering\n";
+
+        const auto mouseButton = glfwSetMouseButtonCallback(handle, nullptr);
+        require(mouseButton != nullptr, "Window is missing its mouse button callback");
+        glfwSetMouseButtonCallback(handle, mouseButton);
+        mouseButton(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+        frame(PhysicsWorld::fixedStep);
+        mouseButton(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+        frame();
+        const auto& camera = scene.camera();
+        const RenderView view{960,540,camera.projection(960.0f/540),camera.view(),camera.position()};
+        UiCanvas readyHud, reloadHud;
+        auto& state = scene.registry().get<Aircraft>(player);
+        state.throttle = 0.31f;
+        scene.uiLayers().front()(readyHud, view);
+        key(handle, GLFW_KEY_R, 0, GLFW_PRESS, 0);
+        frame();
+        scene.uiLayers().front()(reloadHud, view);
+        require(state.throttle == 0.31f && reloadHud.vertices().size() > readyHud.vertices().size(),
+                "R reset a flying aircraft or failed to show its reload cue");
+        key(handle, GLFW_KEY_R, 0, GLFW_RELEASE, 0);
+        frame();
+        state.crashed = true;
+        key(handle, GLFW_KEY_R, 0, GLFW_PRESS, 0);
+        frame();
+        require(!state.crashed && state.throttle == Aircraft{}.throttle, "R did not reset a crashed aircraft");
+        key(handle, GLFW_KEY_R, 0, GLFW_RELEASE, 0);
+        frame();
     }
 
     void exerciseAutonomousAircraft(Window& window, Renderer& renderer, const char* capturePath)

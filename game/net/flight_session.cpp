@@ -28,12 +28,12 @@ namespace
     constexpr std::uint32_t localHostId = 1;
     constexpr auto maxAircraft = maxPilots + 1;
     constexpr std::uint32_t aiId = 0xffffffff;
-    constexpr std::uint32_t protocol = 0x4d463033; // MF03
+    constexpr std::uint32_t protocol = 0x4d463034; // MF04
     constexpr std::size_t headerBytes = 13; // protocol, message type and client token
     constexpr std::size_t terrainBatch = (maxPacketSize - headerBytes - 5) / 16;
     constexpr std::size_t terrainPacketsPerSnapshot = 4;
     constexpr std::size_t tracerBatch = (maxPacketSize - headerBytes - 6) / 24;
-    static_assert(headerBytes + 13 + maxAircraft * 129 <= maxPacketSize);
+    static_assert(headerBytes + 17 + maxAircraft * 129 <= maxPacketSize);
     static_assert(headerBytes + 5 + FlightWorld::maxImpactEffects * 41 <= maxPacketSize);
     enum class Message : std::uint8_t { join = 1, controls, snapshot, leave, damage, terrain, tracers, impacts };
 
@@ -235,7 +235,7 @@ namespace
         std::uint32_t appliedDamage = 0;
         std::uint32_t initialDamage = 0;
 
-        bool accept(const PilotSnapshot& snapshot, bool local, FlightWorld& world)
+        bool accept(const PilotSnapshot& snapshot, bool local, FlightWorld& world, float localReloadRemaining)
         {
             const bool spawn = target.id == 0 || target.generation != snapshot.generation;
             from = spawn ? snapshot.body.transform : aircraft->transform();
@@ -253,7 +253,7 @@ namespace
                 world.emitGunSound(snapshot.body, aircraft->entity());
             }
             target = snapshot;
-            if (local) effects.setReplicaState(snapshot.ammunition, snapshot.hitFeedback);
+            if (local) effects.setReplicaState(snapshot.ammunition, snapshot.hitFeedback, localReloadRemaining);
             auto& state = aircraft->state();
             if (spawn && local)
             {
@@ -320,6 +320,7 @@ struct FlightHost::Impl
         Clock::time_point nextReset{};
         std::uint32_t generation = 0;
         std::uint32_t inputSequence = 0;
+        std::uint32_t reloadRequest = 0;
         std::uint32_t terrainAck = 0;
         std::array<DamageAck, maxAircraft> damageAcks{};
     };
@@ -381,6 +382,7 @@ struct FlightHost::Impl
         const float yaw = packet.real();
         const float throttle = packet.real();
         const auto flags = packet.byte();
+        const auto reloadRequest = packet.integer();
         const auto terrainAck = packet.integer();
         const auto ackCount = packet.byte();
         if (ackCount > maxAircraft) return;
@@ -398,7 +400,8 @@ struct FlightHost::Impl
         if (terrainAck <= world.terrain().recordedEdits().size())
             pilot.terrainAck = std::max(pilot.terrainAck, terrainAck);
         if (generation != pilot.generation) return;
-        if ((flags & 2) && now >= pilot.nextReset)
+        auto& state = pilot.aircraft->state();
+        if ((flags & 2) && state.crashed && now >= pilot.nextReset)
         {
             world.resetPeerAircraft(peer->first);
             ++pilot.generation;
@@ -406,8 +409,13 @@ struct FlightHost::Impl
             return;
         }
 
-        world.peerWeapons(peer->first).setTrigger((flags & 4) != 0);
-        auto& state = pilot.aircraft->state();
+        auto& weapons = world.peerWeapons(peer->first);
+        weapons.setTrigger((flags & 4) != 0);
+        if (newer(reloadRequest, pilot.reloadRequest))
+        {
+            pilot.reloadRequest = reloadRequest;
+            if (!state.crashed) weapons.requestReload();
+        }
         if (state.crashed) return;
         state.aim = aim / aimLength;
         state.manualPitch = pitch;
@@ -546,6 +554,7 @@ void FlightHost::broadcast(float seconds)
         packet.integer(impl_->snapshotSequence);
         packet.integer(id);
         packet.integer(static_cast<std::uint32_t>(edits.size()));
+        packet.real(impl_->world.peerWeapons(id).reloadRemaining());
         packet.byte(static_cast<std::uint8_t>(impl_->peers.size() + impl_->localPilot + 1));
         if (impl_->localPilot)
             writePilot(packet, localHostId, impl_->localGeneration, impl_->world, impl_->world.aircraft(), &impl_->world.weapons());
@@ -567,6 +576,7 @@ void FlightHost::broadcast(float seconds)
 
 void FlightHost::resetLocalPilot()
 {
+    if (!impl_->world.aircraft().state().crashed) return;
     impl_->world.resetAircraft();
     ++impl_->localGeneration;
 }
@@ -592,6 +602,7 @@ struct FlightClient::Impl
     std::uint32_t localId = 0;
     std::uint32_t snapshotSequence = 0;
     std::uint32_t inputSequence = 0;
+    std::uint32_t reloadRequest = 0;
     float sendIn = 0;
     bool reset = false;
     bool trigger = false;
@@ -615,8 +626,10 @@ struct FlightClient::Impl
         const auto sequence = packet.integer();
         const auto id = packet.integer();
         const auto edits = packet.integer();
+        const auto reloadRemaining = packet.real();
         const auto count = packet.byte();
         if (!packet.valid || id == 0 || count == 0 || count > maxAircraft ||
+            reloadRemaining < 0 || reloadRemaining > FlightWeapons::reloadSeconds ||
             (localId && (id != localId || !newer(sequence, snapshotSequence)))) return false;
 
         std::vector<PilotSnapshot> pilots;
@@ -649,7 +662,7 @@ struct FlightClient::Impl
             auto& replica = replicas[pilot.id];
             if (!replica.aircraft)
                 replica.aircraft = local ? &world.aircraft() : &world.addPeerAircraft(pilot.id, 0, pilot.id != aiId);
-            if (replica.accept(pilot, local, world) && local)
+            if (replica.accept(pilot, local, world, reloadRemaining) && local)
             {
                 localSpawn = true;
                 reset = false;
@@ -767,6 +780,7 @@ struct FlightClient::Impl
         token = connectionToken();
         localId = 0;
         reset = trigger = false;
+        reloadRequest = 0;
         sendIn = 0;
         terrainApplied = terrainLatest = 0;
         tracerSequence = impactSequence = 0;
@@ -819,6 +833,7 @@ void FlightClient::sendControls(float seconds)
         packet.real(state.manualYaw);
         packet.real(state.throttle);
         packet.byte((state.keyboardSteering ? 1 : 0) | (impl_->reset ? 2 : 0) | (impl_->trigger ? 4 : 0));
+        packet.integer(impl_->reloadRequest);
         packet.integer(impl_->terrainApplied);
         const auto ackCount = std::ranges::count_if(impl_->replicas, [](const auto& entry) {
             return entry.second.appliedDamage != 0;
@@ -835,7 +850,14 @@ void FlightClient::sendControls(float seconds)
     packet.send(impl_->socket, impl_->server);
 }
 
-void FlightClient::requestReset() { if (connected()) impl_->reset = true; }
+void FlightClient::requestReset()
+{
+    if (connected() && impl_->world.aircraft().state().crashed) impl_->reset = true;
+}
+void FlightClient::requestReload()
+{
+    if (connected() && !impl_->world.aircraft().state().crashed) ++impl_->reloadRequest;
+}
 void FlightClient::setTrigger(bool pressed) { impl_->trigger = pressed; }
 bool FlightClient::connected() const { return impl_->localId != 0; }
 

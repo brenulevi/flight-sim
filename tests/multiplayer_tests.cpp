@@ -169,9 +169,25 @@ namespace
         advance(update, [&] { return !clientWorld.terrain().solidAt(bulletCut); }, "Bullet terrain damage did not replicate");
 
         require(heard(FlightSound::dirt), "Client did not receive the dirt-hit sound cue");
+        client.requestReload();
+        advance(update, [&] {
+            return clientWorld.weapons().reloadProgress().has_value();
+        }, "Host did not start the client's reload or replicate its progress");
+        const auto reloadAmmo = clientWorld.weapons().ammunition();
+        client.requestReset();
+        advance(update, [&] {
+            const auto progress = clientWorld.weapons().reloadProgress();
+            return progress && *progress >= 0.5f;
+        }, "Reload did not advance or a reset interrupted it while the aircraft was flying");
+        require(clientWorld.weapons().ammunition() == reloadAmmo, "Client ammunition changed during the reload");
+        advance(update, [&] {
+            const auto& weapons = clientWorld.weapons();
+            return !weapons.reloadProgress() && weapons.ammunition() == weapons.definition().ammunition;
+        }, "Host did not finish the client's reload or replicate full ammunition");
+
 
         const float crashTop = authority.terrain().heightAt(-84,-84);
-        authority.physics().resetBody(shooter, {{-84,crashTop+8,-84},down}, {0,-68,0}, glm::vec3{0});
+        authority.physics().resetBody(shooter, {{-84,crashTop+8,-84},down}, {0,-160,0}, glm::vec3{0});
         std::optional<glm::vec3> crater;
         advance(update, [&] {
             for (const auto& edit : authority.terrain().recordedEdits())
@@ -204,6 +220,7 @@ namespace
             return std::ranges::none_of(history, [&](const auto& edit) { return lateWorld.terrain().solidAt(center(edit)); });
         }, "Late join did not receive the aircraft damage and terrain edits");
 
+        advance(update, [&] { return plane.state().crashed; }, "Crash state did not reach the client");
         client.requestReset();
         advance(update, [&] {
             return plane.structure().count() == intactVoxels && !plane.state().crashed &&

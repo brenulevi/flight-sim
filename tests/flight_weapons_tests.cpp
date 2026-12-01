@@ -25,9 +25,13 @@ namespace
         near(Ballistics::position(origin,inherited+solution->direction*weapon.muzzleSpeed,solution->seconds),
              target+targetVelocity*solution->seconds,0.005f,"Lead solution does not intersect the moving target");
         const auto still = Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,0},weapon);
-        require(still && still->direction.y>0.008f,"Gun solution did not compensate for drop");
-        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-6000},{0,0,0},weapon),"Out-of-lifetime target retained a solution");
-        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,-900},weapon),"Faster receding target retained a solution");
+        require(still && still->direction.y>0,"Gun solution did not compensate for drop");
+        near(Ballistics::position({0,0,0},still->direction*weapon.muzzleSpeed,still->seconds),{0,0,-1000},
+             0.005f,"Gun solution did not meet the stationary target");
+        const float outOfRange = weapon.muzzleSpeed * (weapon.lifetime + 1);
+        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-outOfRange},{0,0,0},weapon),"Out-of-lifetime target retained a solution");
+        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,-weapon.muzzleSpeed-100},weapon),
+                "Faster receding target retained a solution");
         BodyState body{{{0,1000,0}},{30,0,-60},{0,2,0},{0,0,0}};
         near(Ballistics::muzzleVelocity(body),body.linearVelocity+glm::cross(body.angularVelocity,Ballistics::muzzleOffset),
              0.0001f,"Muzzle omitted the aircraft's angular velocity");
@@ -66,7 +70,8 @@ namespace
 
     void gunSimulation()
     {
-        FlightWeapons gun;
+        FlightWeapons gun(WeaponDefinition{.muzzleSpeed = 760, .projectileMass = 0.010f,
+                                          .roundsPerSecond = 15, .ammunition = 600});
         BodyState body{{{0,1000,0}},{10,0,-60},{0,0,0}};
         const auto own = static_cast<entt::entity>(1);
         const auto empty = [](glm::vec3,glm::vec3,entt::entity) -> std::optional<ProjectileHit> { return std::nullopt; };
@@ -116,6 +121,35 @@ namespace
         require(gun.ammunition()==600 && gun.projectiles().empty() && gun.particles()->particles().empty(),"Rearm did not clear gun state");
     }
 
+    void gunReload()
+    {
+        FlightWeapons gun(WeaponDefinition{.ammunition = 4});
+        const BodyState shooter{{{0,1000,0}},{0,0,0},{0,0,0}};
+        const auto step = [&](float seconds, bool enabled = true) {
+            gun.step(seconds, shooter, entt::null, enabled,
+                     [](glm::vec3, glm::vec3, entt::entity) { return std::nullopt; },
+                     [](const ProjectileHit&, glm::vec3, const WeaponDefinition&) {});
+        };
+        gun.requestReload();
+        require(!gun.reloadProgress(), "Full gun started a reload");
+        gun.setTrigger(true);
+        step(PhysicsWorld::fixedStep);
+        gun.requestReload();
+        require(gun.reloadProgress() == 0.0f && gun.ammunition() == 3, "Reload did not start with the existing ammunition");
+        step(FlightWeapons::reloadSeconds / 2);
+        require(gun.reloadProgress() == 0.5f && gun.ammunition() == 3 &&
+                gun.projectiles().size() == 1 && gun.projectiles().front().age > 1,
+                "Reload did not pause firing or preserve rounds already in flight");
+        gun.requestReload();
+        step(FlightWeapons::reloadSeconds / 2);
+        require(!gun.reloadProgress() && gun.ammunition() == 4, "Repeated input delayed reload completion");
+        step(PhysicsWorld::fixedStep);
+        require(gun.ammunition() == 3, "Held trigger did not resume after reloading");
+        gun.requestReload();
+        step(PhysicsWorld::fixedStep, false);
+        require(!gun.reloadProgress() && gun.ammunition() == 3, "Crashed aircraft continued reloading");
+    }
+
     void aimingHud()
     {
         FlightWeapons gun;
@@ -144,7 +178,7 @@ int main()
 {
     try
     {
-        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); aimingHud();
+        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); aimingHud();
         std::cout<<"Ballistic drop, moving intercept, voxel sweeps, terrain cuts, cadence, ammo, and aiming HUD passed\n";
         return EXIT_SUCCESS;
     }

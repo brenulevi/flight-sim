@@ -27,20 +27,28 @@ struct ProjectileHit
 class FlightWeapons
 {
 public:
+    static constexpr float reloadSeconds = 2.0f;
     using Trace = std::function<std::optional<ProjectileHit>(glm::vec3,glm::vec3,entt::entity)>;
     using Impact = std::function<void(const ProjectileHit&,glm::vec3,const WeaponDefinition&)>;
     explicit FlightWeapons(WeaponDefinition weapon = {}, bool renderEffects = true);
-    void setReplicaState(int ammunition, float hitFeedback);
+    void setReplicaState(int ammunition, float hitFeedback, float reloadRemaining);
     void emitMuzzle(const BodyState& shooter);
     void emitImpact(glm::vec3 point, glm::vec3 normal, bool metal);
     void emitTracer(glm::vec3 start, glm::vec3 end, int samples = 5);
     void stepEffects(float seconds);
     void setTrigger(bool down) { trigger_ = down; }
+    void requestReload();
     void reset();
     void step(float seconds, const BodyState& shooter, entt::entity owner, bool enabled,
               const Trace& trace, const Impact& impact);
     const WeaponDefinition& definition() const { return weapon_; }
     int ammunition() const { return ammunition_; }
+    float reloadRemaining() const { return reloadRemaining_; }
+    std::optional<float> reloadProgress() const
+    {
+        if (reloadRemaining_ <= 0) return std::nullopt;
+        return 1.0f - reloadRemaining_ / reloadSeconds;
+    }
     std::span<const GunProjectile> projectiles() const { return projectiles_; }
     std::shared_ptr<ParticleSystem> particles() const { return particles_; }
     float hitFeedback() const { return hitFeedback_; }
@@ -49,6 +57,7 @@ private:
     WeaponDefinition weapon_;
     int ammunition_ = 0, fired_ = 0;
     float cooldown_ = 0, hitFeedback_ = 0;
+    float reloadRemaining_ = 0;
     bool trigger_ = false;
     std::vector<GunProjectile> projectiles_;
     std::shared_ptr<ParticleSystem> particles_;

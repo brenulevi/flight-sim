@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
 
@@ -11,5 +12,6 @@ class FlightHud
 {
 public:
     void build(UiCanvas& canvas, const glm::mat4& viewProjection, int width, int height, const Aircraft& aircraft,
-               const glm::quat& orientation, float altitudeAgl, bool targetLocked = false) const;
+               const glm::quat& orientation, float altitudeAgl, bool targetLocked = false,
+               std::optional<float> reloadProgress = std::nullopt) const;
 };
