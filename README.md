@@ -11,11 +11,15 @@ A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starti
 - Hold **Z** for **4x aiming zoom** and finer mouse aiming. Release it to restore your selected **V** zoom level.
 - Hold **C** and move the mouse to look around your airplane while keeping the flight-path target fixed. Release **C** to smoothly return to the chase view. **WASD** and throttle controls remain available while looking around.
 - **Middle mouse button** designates the aircraft nearest the amber aim ring (screen center in free camera). A lock turns the aim ring and target marker red and shows range, speed, altitude above terrain, and closing speed; positive closing speed means you are getting closer. The lock follows the aircraft offscreen with an edge indicator. Click the locked aircraft again or click empty space to release it. Terrain blocking the view, destruction, or range beyond 8 km clears the lock.
+- Hold **Left mouse button** to fire the forward-mounted **7.7 mm light machine gun**: 900 rounds/minute, 600 rounds, and a 760 m/s muzzle velocity. **R** restores your airplane and rearms the gun. Firing is disabled in free camera, after a crash, or with the cursor released.
+- With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity; the gun panel shows flight time. The white **SHOT** diamond predicts your current burst's position at that intercept time (600 m without a lock). If the trajectory reaches terrain first, it becomes an **IMPACT** marker at that surface. Targets beyond the gun's ballistic reach show **TARGET OUT OF GUN RANGE**. The existing large steering ring still controls the flight path; the gun fires along the actual nose direction.
 - **Esc** releases the mouse. **Left-click** in the window to capture it again.
 
 The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the left, and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
 
 The flight model applies lift, induced and parasitic drag, side force, propeller thrust, and three-axis moments to a Jolt rigid body. It uses coefficients tuned for a generic light airplane. The simulation starts airborne and uses the airframe for ground contact.
+
+Gun rounds run at the same 120 Hz as aircraft physics, inherit both linear and muzzle-point angular velocity, and fall at 9.81 m/s². Every round sweeps through the voxels crossed during the step, including aircraft motion, so fast rounds can hit thin wings. A hit removes a small volume of aircraft structure, transfers the round's momentum and torque, and emits chips and sparks. Structural cuts affect lift, controls, engine power, mass, and detached fragments through the existing damage system. Terrain strikes remove small 50 cm cells and refresh rendering and collision. Every third round is a tracer. Rounds stop at their first solid hit and expire after four seconds; this initial model has gravity without aerodynamic drag, penetration, or ricochets. The lead cue assumes the target maintains its current velocity. `WeaponDefinition` in `game/flight/ballistics.h` holds velocity, mass, fire rate, lifetime, ammunition, and separate aircraft/terrain damage sizes for future weapons.
 
 Impacts progressively cut 10 cm voxels from the airplane. A clipped wingtip reduces lift on that side while the airplane continues flying; severing a spar releases the disconnected wing and its unsupported aileron as rigid debris. Engine damage reduces thrust and allows gliding, and lost control surfaces reduce their respective control authority. Twelve wing sections calculate local airflow and moments, including unequal lift and changes to mass, center of mass, and inertia. The HUD shows surviving wing area and engine health after damage. Ground contact crushes the airframe progressively (`game/flight/aircraft_crush.h`). Every physics step, the voxels about to touch terrain are grouped by contact face; each group can carry the crush load of the voxel columns it presents to the ground (engine bay 4 kN, cabin and tail cone 1.8 kN, wings 0.9 kN, control surfaces 0.5 kN per 10 cm column). When stopping the approach needs more than that, the structure yields: only the crush load is applied, the rigid contact is disabled for the step, and voxels that end up inside the ground are removed. Energy is absorbed as force times crushed distance, so a 15 m/s nose-in dents the cowling, 30 m/s consumes the engine bay at roughly 40 g, and around 55–70 m/s consumes the airframe while the wings tear off. A wingtip touch has little effective mass and chips the tip while yawing the airplane. Gentle contacts (resting, belly sliding) are rigid with no rebound and 0.45 friction, and sliding abrades the skin. When less than 35% of the main airframe or 40% of total mass remains, the HUD shows **CRASHED** and controls stop, but the wreck stays physical. When fewer than 150 voxels remain attached, or the airframe core is destroyed, the airplane breaks apart: large pieces become rigid wreckage, and the remainder scatters as colored 3D cubes (**DESTROYED**). Press **R** to restore the airplane and clear its debris.
 
@@ -58,6 +62,45 @@ ctest --test-dir build --output-on-failure
 ```
 
 The executable stays in the build directory. Shaders and textures are copied into the engine and game build directories; their paths are configured at build time, so launching from another working directory also works.
+
+## Multiplayer
+
+Start a player-hosted game or run a dedicated server without a window:
+
+```sh
+./build/mine-flight --host
+./build/mine-flight-server
+```
+
+Use one of the two commands above, then join from another instance:
+
+```sh
+./build/mine-flight --join 127.0.0.1
+```
+
+Use `127.0.0.1` on the same machine and the host machine's IPv4 address on a LAN. The
+default port is UDP **42420**. To use another port, append it to both the host or
+server command and the join command. The host or server needs to accept inbound
+UDP on that port.
+
+Sessions support up to eight pilots, including the host in a player-hosted game.
+The host or dedicated server simulates every aircraft. Joining clients send
+controls and interpolate the aircraft poses they receive. Press **R** to reset
+your own aircraft. The window title shows the connection state, and **F2** leaves
+the session for the sandbox.
+
+The host or dedicated server runs the AI patrol, simulates all gun rounds, and
+decides aircraft damage and terrain cuts. Use **Left mouse button** to fire and
+**Middle mouse button** to designate a target for the ballistic lead cue.
+Aircraft damage, bullet cuts, and crash craters catch up after packet loss and
+are sent to pilots who join mid-session. The title shows when terrain history is
+still syncing. A pilot reset restores their aircraft and ammunition while terrain
+edits persist for the session.
+
+Clients render gun flashes, tracers, impacts, and voxel chips. Large rigid wreckage
+is simulated on the host or dedicated server. All players should run the same
+game build. With `MINE_FLIGHT_RENDER_TESTS=ON`, the `multiplayer` test exercises
+both modes over localhost, including dropped edit packets and late joins.
 
 ## Repository layout
 

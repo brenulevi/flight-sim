@@ -1,0 +1,152 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+
+#include "flight/flight_weapon_hud.h"
+#include "rendering/perspective_camera.h"
+#include "terrain/terrain.h"
+#include "ui/ui_canvas.h"
+#include "voxel/voxel_grid.h"
+
+namespace
+{
+    void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+    void near(glm::vec3 a, glm::vec3 b, float tolerance, const char* message) { require(glm::distance(a,b)<tolerance,message); }
+
+    void dropAndLead()
+    {
+        const WeaponDefinition weapon;
+        near(Ballistics::position({0,1000,0},{0,0,-760},2),{0,980.38f,-1520},0.001f,"Projectile gravity is incorrect");
+        const glm::vec3 origin{20,1200,10}, inherited{35,-2,-70}, target{0,1250,-1300}, targetVelocity{80,4,-55};
+        const auto solution = Ballistics::intercept(origin,inherited,target,targetVelocity,weapon);
+        require(solution.has_value(),"Reachable moving target has no lead solution");
+        near(Ballistics::position(origin,inherited+solution->direction*weapon.muzzleSpeed,solution->seconds),
+             target+targetVelocity*solution->seconds,0.005f,"Lead solution does not intersect the moving target");
+        const auto still = Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,0},weapon);
+        require(still && still->direction.y>0.008f,"Gun solution did not compensate for drop");
+        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-6000},{0,0,0},weapon),"Out-of-lifetime target retained a solution");
+        require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,-900},weapon),"Faster receding target retained a solution");
+        BodyState body{{{0,1000,0}},{30,0,-60},{0,2,0},{0,0,0}};
+        near(Ballistics::muzzleVelocity(body),body.linearVelocity+glm::cross(body.angularVelocity,Ballistics::muzzleOffset),
+             0.0001f,"Muzzle omitted the aircraft's angular velocity");
+    }
+
+    void sweptVoxelsAndTerrain()
+    {
+        VoxelGrid grid({-0.5f,-0.5f,-0.5f},{10,10,10},0.1f);
+        grid.set({5,5,5},1);
+        const auto hit = grid.trace({0.05f,0.05f,100},{0.05f,0.05f,-100});
+        require(hit && hit->normal.z>0.9f && std::abs(hit->fraction-0.4995f)<0.00001f,"Fast projectile skipped a 10 cm voxel");
+        grid.set({5,5,5},0);
+        require(!grid.trace({0.05f,0.05f,100},{0.05f,0.05f,-100}),"Destroyed voxel still blocked a projectile");
+        grid.set({0,0,0},1);
+        const auto negative = grid.trace({-10,-0.45f,-0.45f},{10,-0.45f,-0.45f});
+        require(negative && negative->normal.x<-0.9f,"Negative-coordinate voxel trace failed");
+        require(!grid.trace({-10,1,0},{10,1,0}),"Trace outside the grid hit its bounding box");
+        require(grid.trace({-0.45f,-0.45f,-0.45f},{-0.45f,-0.45f,-0.45f}).has_value(),"Stationary trace inside a solid voxel failed");
+
+        Terrain terrain{42617u};
+        const float x=-0.25f,z=127.75f,top=terrain.heightAt(x,z);
+        const glm::vec3 start{x,top+100,z}, end{x,top-10,z};
+        const auto ground = terrain.trace(start,end);
+        require(ground && ground->normal.y>0.9f,"Terrain sweep skipped the surface");
+        const auto point = glm::mix(start,end,ground->fraction);
+        require(std::abs(point.y-top)<0.001f,"Terrain sweep did not return the first surface");
+        const auto edits = terrain.carveBullet(point,ground->normal,0.46f);
+        require(!edits.empty() && terrain.chunkRevision(Terrain::chunkAt(x,z))>0,"Bullet cut did not invalidate terrain");
+        require(!terrain.solidAt(point-glm::vec3{0,0.25f,0}),"Light bullet failed to remove terrain material");
+        const auto deeper = terrain.trace(start,end);
+        require(deeper && deeper->fraction>ground->fraction,"Sweep ignored the edited terrain cavity");
+        require(terrain.solidAt(point-glm::vec3{0,2,0}),"Light ammunition made a crash-sized crater");
+        const auto mesh = terrain.buildChunk(Terrain::chunkAt(x,z));
+        require(mesh.revision==terrain.chunkRevision(mesh.coord),"Edited terrain mesh has an old revision");
+    }
+
+    void gunSimulation()
+    {
+        FlightWeapons gun;
+        BodyState body{{{0,1000,0}},{10,0,-60},{0,0,0}};
+        const auto own = static_cast<entt::entity>(1);
+        const auto empty = [](glm::vec3,glm::vec3,entt::entity) -> std::optional<ProjectileHit> { return std::nullopt; };
+        const auto noImpact = [](const ProjectileHit&,glm::vec3,const WeaponDefinition&) {};
+        gun.setTrigger(true);
+        gun.step(0,body,own,true,empty,noImpact);
+        require(gun.ammunition()==600,"Gun consumed ammo without a physics step");
+        gun.step(PhysicsWorld::fixedStep,body,own,false,empty,noImpact);
+        require(gun.ammunition()==600,"Disabled gun fired");
+        for (int i=0; i<120; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
+        require(gun.ammunition()==585 && gun.projectiles().size()==15,"Gun cadence is not 900 RPM");
+        const auto& first = gun.projectiles().front();
+        near(first.position,Ballistics::position(Ballistics::muzzlePosition(body),{10,0,-820},1),0.015f,
+             "Projectile does not inherit aircraft velocity or integrate gravity correctly");
+        gun.setTrigger(false);
+        for (int i=0; i<500; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
+        require(gun.projectiles().empty(),"Expired projectiles leaked");
+        gun.reset();
+        int impacts=0;
+        const auto target = static_cast<entt::entity>(2);
+        const auto wall = [&](glm::vec3 a,glm::vec3 b,entt::entity owner) -> std::optional<ProjectileHit> {
+            require(owner==own,"Projectile lost its shooter exclusion");
+            if (a.z>=-50 && b.z<=-50)
+            {
+                const float fraction=(-50-a.z)/(b.z-a.z);
+                return ProjectileHit{fraction,glm::mix(a,b,fraction),{0,0,1},target};
+            }
+            return std::nullopt;
+        };
+        const auto impact = [&](const ProjectileHit& hit,glm::vec3 velocity,const WeaponDefinition& weapon) {
+            ++impacts;
+            require(hit.entity==target && 0.5f*weapon.projectileMass*glm::dot(velocity,velocity)>3000,
+                    "Impact lost its target or kinetic energy");
+        };
+        gun.setTrigger(true);
+        gun.step(PhysicsWorld::fixedStep,body,own,true,wall,impact);
+        gun.setTrigger(false);
+        for (int i=0; i<20; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,wall,impact);
+        require(impacts==1 && gun.projectiles().empty() && gun.hitFeedback()>0,"Swept hit did not stop the round or show feedback");
+        gun.reset(); gun.setTrigger(true);
+        for (int i=0; i<600*8+16; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
+        require(gun.ammunition()==0,"Gun did not stop at empty ammunition");
+        const auto remaining = gun.projectiles().size();
+        gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
+        require(gun.ammunition()==0 && gun.projectiles().size()<=remaining,"Empty gun spawned ammunition");
+        gun.reset();
+        require(gun.ammunition()==600 && gun.projectiles().empty() && gun.particles()->particles().empty(),"Rearm did not clear gun state");
+    }
+
+    void aimingHud()
+    {
+        FlightWeapons gun;
+        Terrain terrain{42617u};
+        BodyState shooter{{{0,1200,0}},{0,0,-60},{0,0,0}};
+        BodyState target{{{0,1200,-1000}},{80,0,-50},{0,0,0}};
+        PerspectiveCamera camera{glm::radians(64.0f),1,12000};
+        camera.lookAt({0,1203,22},{0,1200,-1000});
+        FlightWeaponHud hud;
+        for (const auto size : {glm::ivec2{800,600},glm::ivec2{1920,1080},glm::ivec2{520,600}})
+        {
+            const RenderView view{size.x,size.y,camera.projection(static_cast<float>(size.x)/size.y),camera.view(),camera.position()};
+            UiCanvas canvas;
+            hud.build(canvas,view,gun,shooter,terrain,target);
+            require(!canvas.vertices().empty(),"Weapon HUD is empty");
+            for (const auto& vertex : canvas.vertices())
+                require(std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) && vertex.position.x>=0 &&
+                    vertex.position.x<=canvas.size().x && vertex.position.y>=0 && vertex.position.y<=canvas.size().y,
+                    "Weapon HUD escaped the viewport or contains invalid geometry");
+            hud.build(canvas,view,gun,shooter,terrain,std::nullopt);
+        }
+    }
+}
+
+int main()
+{
+    try
+    {
+        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); aimingHud();
+        std::cout<<"Ballistic drop, moving intercept, voxel sweeps, terrain cuts, cadence, ammo, and aiming HUD passed\n";
+        return EXIT_SUCCESS;
+    }
+    catch (const std::exception& error) { std::cerr<<error.what()<<'\n'; return EXIT_FAILURE; }
+}

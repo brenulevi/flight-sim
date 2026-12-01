@@ -4,11 +4,13 @@
 #include "scene_ids.h"
 #include "scene/scene_manager.h"
 
-FlightScene::FlightScene()
+FlightScene::FlightScene(FlightWorldMode mode, std::string_view address, std::uint16_t port)
     : Scene(glm::radians(64.0f), 1.0f, TerrainStreamer::viewDistance * 2.0f),
-      world_(entities_), camera_(world_.terrain(), Scene::camera())
+      world_(entities_, mode), camera_(world_.terrain(), Scene::camera())
 {
-    world_.spawnAiAircraft();
+    if (mode == FlightWorldMode::offline) world_.spawnAiAircraft();
+    if (mode == FlightWorldMode::host) host_.emplace(world_, port, true);
+    if (mode == FlightWorldMode::client) client_.emplace(world_, address, port);
     environment_.ambientLight = glm::vec3{0.48f};
     environment_.sky.color = {0.62f, 0.76f, 0.87f};
     const float fogEnd = TerrainStreamer::viewDistance;
@@ -20,11 +22,11 @@ FlightScene::FlightScene()
         DirectionalShadowSettings{2048, 850.0f, 64.0f, 1.5f, 2.0f});
     world_.dropCube(camera_.freePosition(), camera_.forward());
     camera_.resetChase(world_.aircraft().state().aim);
-    camera_.updateChase(world_.aircraft().transform(), world_.aircraft().state(), world_.crashPoint(), 0);
+    camera_.updateChase(world_.aircraft().transform(), world_.aircraft().state(), world_.aircraft().transform().position, 0);
     updateSun();
     addRenderSource([this](RenderQueue& queue) { world_.submitTerrain(queue, showWireframe_); });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
-        if (!camera_.flying()) return;
+        if (!camera_.flying() || (client_ && !client_->connected())) return;
         const auto& aircraft = world_.aircraft();
         const auto& pose = aircraft.transform();
         hud_.build(canvas, view.viewProjection(), view.width, view.height, aircraft.state(), pose.rotation,
@@ -32,9 +34,24 @@ FlightScene::FlightScene()
                    targeting_.target() != entt::null);
     });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
+        const auto& aircraft = world_.aircraft();
+        if (!camera_.flying() || aircraft.state().crashed || (client_ && !client_->connected())) return;
+        std::optional<BodyState> target;
+        if (targeting_.target()!=entt::null) target=world_.bodyState(targeting_.target());
+        weaponHud_.build(canvas,view,world_.weapons(),world_.bodyState(aircraft),world_.terrain(),target);
+    });
+    addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
+        if (client_ && !client_->connected()) return;
         const auto observer = world_.aircraft().entity();
         targetHud_.build(canvas, view, entities_, observer, targeting_.info(entities_, observer, world_.physics(), world_.terrain()));
     });
+}
+
+std::string FlightScene::status() const
+{
+    if (host_) return "MineFlight | " + host_->status();
+    if (client_) return "MineFlight | " + client_->status();
+    return {};
 }
 
 void FlightScene::updateSun()
@@ -53,6 +70,25 @@ void FlightScene::update(const SceneUpdate& frame)
     }
     if (input.key(GLFW_KEY_F3).pressed) showWireframe_ = !showWireframe_;
     auto& aircraft = world_.aircraft();
+    if (host_) host_->receive();
+    if (client_)
+    {
+        world_.update(frame.deltaSeconds);
+        if (client_->receive(frame.deltaSeconds))
+        {
+            targeting_.clear();
+            camera_.resetChase(aircraft.state().aim);
+            if (camera_.flying())
+                camera_.updateChase(aircraft.transform(), aircraft.state(), aircraft.transform().position, 0);
+        }
+        if (!client_->connected())
+        {
+            client_->sendControls(frame.deltaSeconds);
+            world_.streamTerrain(camera_.camera().position());
+            updateSun();
+            return;
+        }
+    }
     if (input.key(GLFW_KEY_V).pressed) camera_.cycleZoom();
     if (input.key(GLFW_KEY_F4).pressed) camera_.toggle(aircraft.state(), aircraft.transform());
     camera_.setAimZoom(frame.cursorCaptured && input.key(GLFW_KEY_Z).down);
@@ -61,10 +97,15 @@ void FlightScene::update(const SceneUpdate& frame)
     {
         if (input.key(GLFW_KEY_R).pressed)
         {
-            aircraft.reset();
-            targeting_.clear();
-            camera_.resetChase(aircraft.state().aim);
-            camera_.updateChase(aircraft.transform(), aircraft.state(), world_.crashPoint(), 0);
+            if (client_) client_->requestReset();
+            else
+            {
+                if (host_) host_->resetLocalPilot();
+                else world_.resetAircraft();
+                targeting_.clear();
+                camera_.resetChase(aircraft.state().aim);
+                camera_.updateChase(aircraft.transform(), aircraft.state(), world_.crashPoint(), 0);
+            }
         }
         camera_.updateLookAround(frame.cursorCaptured && input.key(GLFW_KEY_C).down && !aircraft.state().crashed,
                                   frame.deltaSeconds, mouse);
@@ -76,8 +117,20 @@ void FlightScene::update(const SceneUpdate& frame)
         camera_.updateFree(input, frame.deltaSeconds, mouse);
         if (input.key(GLFW_KEY_R).pressed) world_.dropCube(camera_.freePosition(), camera_.forward());
     }
-    world_.update(frame.deltaSeconds);
-    if (camera_.flying()) camera_.updateChase(aircraft.transform(), aircraft.state(), world_.crashPoint(), frame.deltaSeconds);
+    const bool trigger = camera_.flying() && frame.cursorCaptured && input.mouseButton(GLFW_MOUSE_BUTTON_LEFT).down;
+    if (client_)
+    {
+        client_->setTrigger(trigger);
+        client_->sendControls(frame.deltaSeconds);
+    }
+    else
+    {
+        world_.weapons().setTrigger(trigger);
+        world_.update(frame.deltaSeconds);
+        if (host_) host_->broadcast(frame.deltaSeconds);
+    }
+    if (camera_.flying()) camera_.updateChase(aircraft.transform(), aircraft.state(),
+        client_ ? aircraft.transform().position : world_.crashPoint(), frame.deltaSeconds);
     targeting_.update(entities_, aircraft.entity(), camera_.camera().position(), world_.terrain());
     if (frame.cursorCaptured && frame.inputWidth > 0 && frame.inputHeight > 0 &&
         input.mouseButton(GLFW_MOUSE_BUTTON_MIDDLE).pressed)

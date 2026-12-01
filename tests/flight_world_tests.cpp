@@ -26,6 +26,70 @@ namespace
         if (!value) throw std::runtime_error(message);
     }
 
+    void exerciseGuns(Renderer& renderer)
+    {
+        entt::registry entities;
+        FlightWorld world(entities);
+        auto& player = world.aircraft();
+        auto& target = world.spawnAiAircraft();
+        const auto voxels = target.structure().count();
+        const auto ownVoxels = player.structure().count();
+        BodyState movingStart{{{-20,1500,0}},{0,0,0},{0,0,0}};
+        BodyState movingEnd{{{20,1500,0}},{0,0,0},{0,0,0}};
+        require(target.traceProjectile({0,1500,3},{0,1500,-3},movingStart,movingEnd).has_value(),
+                "Swept round missed an aircraft moving across its path");
+        const auto testPoint=target.transform().position+target.transform().rotation*glm::vec3{4.2f,-0.12f,-0.2f};
+        target.projectileImpact(testPoint,{0,1,0},{0,0,-760},0.01f,0.18f);
+        target.commitDamage();
+        const auto lightLoss=voxels-target.structure().count();
+        require(lightLoss>0 && !target.state().crashed,"Light ammunition did not cause survivable local wing damage");
+        target.reset();
+        const auto heavyPoint=target.transform().position+target.transform().rotation*glm::vec3{4.2f,-0.12f,-0.2f};
+        target.projectileImpact(heavyPoint,{0,1,0},{0,0,-760},0.04f,0.18f);
+        target.commitDamage();
+        require(voxels-target.structure().count()>lightLoss,"Higher-energy ammunition did not remove more structure");
+        target.reset();
+        world.physics().resetBody(player.entity(),{{0,1500,0}},{0,0,0},{0,0,0});
+        world.physics().resetBody(target.entity(),{{0,1500,-100}},{0,0,0},{0,0,0});
+        world.weapons().setTrigger(true);
+        for (int i=0; i<30; ++i) world.update(PhysicsWorld::fixedStep);
+        require(target.structure().count()<voxels && target.state().currentMass<Aircraft::mass,
+                "Gun hits did not remove AI aircraft structure and mass");
+        require(player.structure().count()==ownVoxels,"Forward gun struck its own aircraft");
+        require(world.weapons().ammunition()<600 && target.voxelDebrisCount()>0,"Gun hits did not consume ammo or emit physical chips");
+        const auto pose=world.physics().bodyState(target.entity()).transform;
+        PerspectiveCamera camera(glm::radians(64.0f),1,12000);
+        const auto eye=pose.position+glm::vec3{8,5,18};
+        camera.lookAt(eye,pose.position);
+        RenderQueue queue;
+        collectRenderItems(entities,queue);
+        const RenderView view{960,540,camera.projection(960.0f/540),camera.view(),eye};
+        renderer.renderScene(queue,{}, {},view);
+        renderer.renderParticles(entities,view);
+        glFinish();
+        require(glGetError()==GL_NO_ERROR,"Gun tracers or aircraft damage failed to render");
+
+        world.resetAircraft();
+        require(world.weapons().ammunition()==600 && world.weapons().projectiles().empty(),"Restart did not rearm and clear rounds");
+        const float top=world.terrain().heightAt(66,66);
+        const auto down=glm::angleAxis(-glm::half_pi<float>(),glm::vec3{1,0,0});
+        world.physics().resetBody(player.entity(),{{66,top+30,66},down},{0,0,0},{0,0,0});
+        world.weapons().setTrigger(true);
+        for (int i=0; i<10; ++i) world.update(PhysicsWorld::fixedStep);
+        require(world.terrain().chunkRevision(Terrain::chunkAt(66,66))>0,"Gun hit did not edit terrain through the world");
+        require(!world.terrain().solidAt({66,top-0.25f,66}),"Terrain still solid at the bullet strike");
+
+        // Destroy the shooter while a round is in flight, then continue simulation.
+        const auto body=world.physics().bodyState(player.entity());
+        player.projectileImpact(body.transform.position,{0,1,0},{0,0,-760},0.01f,0.18f);
+        player.crash({body.transform.position,{0,1,0},1000,{0,-1000,0}});
+        world.weapons().setTrigger(false);
+        world.update(PhysicsWorld::fixedStep);
+        world.resetAircraft();
+        require(!player.state().crashed && world.weapons().ammunition()==600,"Damaged shooter could not restart");
+        std::cout<<"Gun hits cut AI structure, emit chips, edit terrain, render, and rearm on restart\n";
+    }
+
     void exerciseLookAround(Window& window, Renderer& renderer)
     {
         FlightScene scene;
@@ -396,6 +460,7 @@ int main(int argc, char** argv)
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         Window window(960,540,"Flight world tests");
         Renderer renderer;
+        exerciseGuns(renderer);
         exerciseLookAround(window,renderer);
         exerciseFlight(window,renderer,argc>1 ? argv[1] : nullptr);
         exerciseFatalDive(renderer,argc>1 ? argv[1] : nullptr);

@@ -73,7 +73,8 @@ void FlightTargetHud::build(UiCanvas& canvas, const RenderView& view, const entt
         else canvas.circle(point, 12, 1.4f, color, 4);
         char label[48];
         const float range = glm::distance(aircraft.get<const Transform>(entity).position, entities.get<Transform>(observer).position);
-        std::snprintf(label, sizeof(label), "%s %.2f KM", locked ? (visible ? "LOCK" : "OFFSCREEN") : "AI", range / 1000.0f);
+        std::snprintf(label, sizeof(label), "%s %.2f KM", locked ? (visible ? "LOCK" : "OFFSCREEN") : (entities.all_of<PlayerAircraft>(entity) ? "PILOT" : "AI"),
+                      range / 1000.0f);
         auto labelPoint = point + glm::vec2{23, -5};
         labelPoint.x = std::clamp(labelPoint.x, 12.0f, size.x - canvas.measureText(label, 1.3f).x - 12);
         labelPoint.y = std::clamp(labelPoint.y, 12.0f, size.y - 24);

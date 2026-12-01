@@ -29,10 +29,23 @@ public:
     // wreckage and the remaining voxels are scattered.
     static constexpr std::size_t minimumIntactVoxels = 150;
     AircraftInstance(entt::registry& entities, PhysicsWorld& physics, const Terrain& terrain,
-                     std::shared_ptr<Material> material);
+                     std::shared_ptr<Material> material, bool simulated = true);
+    ~AircraftInstance();
+    AircraftInstance(const AircraftInstance&) = delete;
+    AircraftInstance& operator=(const AircraftInstance&) = delete;
+    void setVisible(bool visible);
+    void setReplicaPose(const BodyState& body);
+    void resetReplica();
+    bool applyReplicaDamage(std::span<const std::uint8_t> mask, const BodyState& body, bool emitDebris);
+    std::uint32_t damageRevision() const { return damageRevision_; }
+    std::span<const std::uint8_t> damageMask() const;
     void reset();
     // Immediate local damage at a world point (a sphere cut scaled by closing speed).
     void crash(const StaticImpact& impact);
+    // Sweep through surviving voxels in the moving aircraft's local frame.
+    std::optional<VoxelHit> traceProjectile(glm::vec3 start, glm::vec3 end,
+                                           const BodyState& previous, const BodyState& current) const;
+    void projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius);
     // Pass the terrain colliders so contact is handed to the crush model while they lag an edit.
     void beforeStep(float seconds, const TerrainCollision* collision = nullptr);
     void afterStep();
@@ -41,10 +54,10 @@ public:
     std::optional<StaticImpact> takeImpact() { return std::exchange(impact_, std::nullopt); }
     void animate();
     void updateDebris(float seconds);
-    void updateVoxelDebris(float seconds) { voxelDebris_.step(seconds,terrain_); }
+    void updateVoxelDebris(float seconds) { if (voxelDebris_) voxelDebris_->step(seconds, terrain_); }
     const AircraftStructure& structure() const { return structure_; }
     std::size_t debrisCount() const { return debris_.size(); }
-    std::size_t voxelDebrisCount() const { return voxelDebris_.system()->particles().size(); }
+    std::size_t voxelDebrisCount() const { return voxelDebris_ ? voxelDebris_->system()->particles().size() : 0; }
     bool crushing() const { return crushing_; }
     entt::entity entity() const { return entity_; }
     Aircraft& state() { return entities_.get<Aircraft>(entity_); }
@@ -57,12 +70,15 @@ private:
     void setCrushing(bool crushing);
     void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
     void syncCollider();
+    void restoreStructure();
+    void refreshDamageMeshes();
     void spawnFragments(std::vector<AircraftFragment>& fragments, const BodyState& body);
     void obliterate(const BodyState& body, std::vector<AircraftFragment> fragments);
     entt::registry& entities_;
     PhysicsWorld& physics_;
     const Terrain& terrain_;
     entt::entity entity_ = entt::null;
+    entt::entity emitter_ = entt::null;
     std::array<entt::entity, 2> wings_;
     std::array<entt::entity, 4> surfaces_;
     AircraftStructure structure_;
@@ -71,8 +87,10 @@ private:
     std::array<std::size_t,7> meshedCounts_{};
     struct Debris { entt::entity entity; float remaining; };
     std::vector<Debris> debris_;
-    AircraftDebris voxelDebris_;
+    std::optional<AircraftDebris> voxelDebris_;
     std::optional<StaticImpact> impact_;
+    std::uint32_t damageRevision_ = 0;
+    mutable std::vector<std::uint8_t> damageMask_;
     bool crushing_ = false;
     bool structureDirty_ = false;
     bool colliderDirty_ = false;

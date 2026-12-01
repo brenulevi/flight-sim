@@ -35,7 +35,7 @@ namespace
     }
 }
 
-Terrain::Terrain(std::uint32_t seed) : seed_(seed)
+Terrain::Terrain(std::uint32_t seed, bool recordEdits) : seed_(seed), recordEdits_(recordEdits)
 {
 }
 
@@ -74,6 +74,25 @@ bool Terrain::solidAt(const glm::vec3& point) const
     return solid(point);
 }
 
+std::optional<VoxelHit> Terrain::trace(glm::vec3 start, glm::vec3 end) const
+{
+    std::shared_lock lock(mutex_);
+    glm::ivec2 previous{std::numeric_limits<int>::max()};
+    float top = 0;
+    return traceVoxelCells(start, end, destructionVoxelSize, [&](glm::ivec3 cell) {
+        const auto center = (glm::vec3{cell} + 0.5f) * destructionVoxelSize;
+        const glm::ivec2 column{glm::floor(glm::vec2{center.x,center.z} / static_cast<float>(cellSize))};
+        if (column != previous) { previous = column; top = baseHeight(column.x,column.y); }
+        return center.y < top && !removedVoxels_.contains({cell.x,cell.y,cell.z});
+    });
+}
+
+std::vector<ChunkCoord> Terrain::carveBullet(glm::vec3 point, glm::vec3 normal, float radius)
+{
+    if (radius <= 0) return {};
+    return carve(point - normal * (destructionVoxelSize * 0.5f), {1,0,0}, radius, 1);
+}
+
 std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::vec3& normal,
                                           const glm::vec3& velocity)
 {
@@ -85,11 +104,14 @@ std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::
     const auto along=travel>0.01f ? tangent/travel : glm::vec3{1,0,0};
     const float stretch=1.0f+0.65f*travel/std::max(glm::length(velocity),1.0f);
     const auto center=point-normal*(0.5f*destructionVoxelSize)+along*(radius*0.2f*(stretch-1));
+    return carve(center,along,radius,stretch);
+}
+
+std::vector<ChunkCoord> Terrain::carve(glm::vec3 center, glm::vec3 along, float radius, float stretch)
+{
     const auto low=glm::ivec3{glm::floor((center-glm::vec3{radius*stretch})/destructionVoxelSize)};
     const auto high=glm::ivec3{glm::floor((center+glm::vec3{radius*stretch})/destructionVoxelSize)};
-    std::vector<ChunkCoord> affected;
-    std::set<std::pair<int,int>> touched;
-    std::unique_lock lock(mutex_);
+    std::vector<TerrainRemoval> removals;
     for (int z=low.z; z<=high.z; ++z) for (int x=low.x; x<=high.x; ++x)
     {
         const int columnX=static_cast<int>(std::floor((x+0.5f)*destructionVoxelSize/cellSize));
@@ -98,20 +120,42 @@ std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::
         for (int y=low.y; y<=high.y; ++y)
         {
             const auto position=(glm::vec3{x,y,z}+0.5f)*destructionVoxelSize;
-            if (position.y>=top) continue;
+            if (position.y>=top) break;
             const auto delta=position-center;
             const float longitudinal=glm::dot(delta,along);
             const auto across=delta-along*longitudinal;
             if (glm::dot(across,across)+longitudinal*longitudinal/(stretch*stretch)>radius*radius) continue;
-            if (!removedVoxels_.insert({x,y,z}).second) continue;
-            // The neighbor's exposed faces can change too, including across chunk edges.
-            for (const auto offset : std::array<glm::ivec2,5>{{{0,0},{-1,0},{1,0},{0,-1},{0,1}}})
-            {
-                const auto key=std::pair{columnX+offset.x,columnZ+offset.y};
-                const auto [it,inserted]=fineColumns_.try_emplace(key,y-1);
-                if (!inserted) it->second=std::min(it->second,y-1);
-                touched.insert(key);
-            }
+            if (!removals.empty() && removals.back().x == x && removals.back().z == z && removals.back().lastY + 1 == y)
+                removals.back().lastY = y;
+            else removals.push_back({x,z,y,y});
+        }
+    }
+    return applyRemovals(removals);
+}
+
+std::vector<ChunkCoord> Terrain::applyRemovals(std::span<const TerrainRemoval> removals)
+{
+    std::vector<ChunkCoord> affected;
+    std::set<std::pair<int,int>> touched;
+    std::unique_lock lock(mutex_);
+    for (const auto& [x,z,firstY,lastY] : removals)
+    {
+        int lowestRemoved = lastY + 1;
+        for (int y = firstY; y <= lastY; ++y)
+            if (removedVoxels_.emplace(x,y,z).second) lowestRemoved = std::min(lowestRemoved, y);
+        if (lowestRemoved > lastY) continue;
+        // Previously removed cells inside this run are already present in the edit stream.
+        if (recordEdits_) recordedEdits_.push_back({x,z,lowestRemoved,lastY});
+
+        const int columnX = static_cast<int>(std::floor((x+0.5f)*destructionVoxelSize/cellSize));
+        const int columnZ = static_cast<int>(std::floor((z+0.5f)*destructionVoxelSize/cellSize));
+        // Neighboring exposed faces can change across chunk edges.
+        for (const auto offset : std::array<glm::ivec2,5>{{{0,0},{-1,0},{1,0},{0,-1},{0,1}}})
+        {
+            const auto key = std::pair{columnX+offset.x,columnZ+offset.y};
+            const auto [it,inserted] = fineColumns_.try_emplace(key,lowestRemoved-1);
+            if (!inserted) it->second = std::min(it->second,lowestRemoved-1);
+            touched.insert(key);
         }
     }
     for (const auto& [x,z] : touched)
@@ -129,6 +173,24 @@ std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::
     affected.erase(duplicates.begin(),duplicates.end());
     if (!affected.empty()) ++editSerial_;
     for (const auto coord : affected) revisions_[coord]=editSerial_;
+    return affected;
+}
+
+std::vector<ChunkCoord> Terrain::clearEdits()
+{
+    std::unique_lock lock(mutex_);
+    std::vector<ChunkCoord> affected;
+    if (removedVoxels_.empty()) return affected;
+    ++editSerial_;
+    for (auto& [chunk, revision] : revisions_)
+    {
+        affected.push_back(chunk);
+        revision = editSerial_;
+    }
+    heightOffsets_.clear();
+    fineColumns_.clear();
+    removedVoxels_.clear();
+    recordedEdits_.clear();
     return affected;
 }
 

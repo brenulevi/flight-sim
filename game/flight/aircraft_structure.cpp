@@ -46,6 +46,7 @@ namespace
 
 AircraftStructure::AircraftStructure() : original_(AirplaneMesh::voxelParts()), parts_(original_)
 {
+    damageMaskSize_ = (count() + 7) / 8;
     for (std::size_t i=0; i<parts_.size(); ++i)
     {
         if (!original_[i].count()) throw std::runtime_error("Aircraft voxelization produced an empty part");
@@ -54,6 +55,52 @@ AircraftStructure::AircraftStructure() : original_(AirplaneMesh::voxelParts()), 
 }
 
 void AircraftStructure::reset() { parts_=original_; }
+
+namespace
+{
+    void forOriginalVoxels(const std::array<VoxelGrid, 7>& original, const auto& visit)
+    {
+        std::size_t index = 0;
+        for (std::size_t part = 0; part < original.size(); ++part)
+        {
+            const auto& grid = original[part];
+            const auto size = grid.size();
+            for (int z = 0; z < size.z; ++z)
+                for (int y = 0; y < size.y; ++y)
+                    for (int x = 0; x < size.x; ++x)
+                    {
+                        const glm::ivec3 cell{x,y,z};
+                        if (grid.get(cell)) visit(part, cell, index++);
+                    }
+        }
+    }
+
+    std::uint8_t voxelBit(std::size_t index) { return static_cast<std::uint8_t>(1u << (index % 8)); }
+}
+
+std::vector<std::uint8_t> AircraftStructure::damageMask() const
+{
+    std::vector<std::uint8_t> mask(damageMaskSize_);
+    forOriginalVoxels(original_, [&](std::size_t part, glm::ivec3 cell, std::size_t index) {
+        if (!parts_[part].get(cell)) mask[index / 8] |= voxelBit(index);
+    });
+    return mask;
+}
+
+bool AircraftStructure::applyDamageMask(std::span<const std::uint8_t> mask, std::vector<AircraftVoxel>& chips)
+{
+    if (mask.size() != damageMaskSize_) return false;
+    forOriginalVoxels(original_, [&](std::size_t part, glm::ivec3 cell, std::size_t index) {
+        auto& grid = parts_[part];
+        if ((mask[index / 8] & voxelBit(index)) == 0) return;
+        if (const auto material = grid.get(cell))
+        {
+            chips.push_back({grid.center(cell), material, part});
+            grid.set(cell, 0);
+        }
+    });
+    return true;
+}
 
 std::size_t AircraftStructure::cutSphere(const std::array<glm::vec3,7>& points, float radius)
 {

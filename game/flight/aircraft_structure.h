@@ -36,6 +36,9 @@ public:
     static constexpr float fatalMassFraction = 0.40f;
     AircraftStructure();
     void reset();
+    std::size_t damageMaskSize() const { return damageMaskSize_; }
+    std::vector<std::uint8_t> damageMask() const;
+    bool applyDamageMask(std::span<const std::uint8_t> mask, std::vector<AircraftVoxel>& chips);
     // Removes a sphere per part (points are in each part's rest frame), then separates loose pieces.
     bool cut(const std::array<glm::vec3,7>& points, float radius, std::vector<AircraftFragment>& fragments);
     std::size_t cutSphere(const std::array<glm::vec3,7>& points, float radius);
@@ -57,4 +60,5 @@ private:
     std::array<VoxelGrid,7> original_;
     std::array<VoxelGrid,7> parts_;
     std::array<float,7> densities_{};
+    std::size_t damageMaskSize_ = 0;
 };

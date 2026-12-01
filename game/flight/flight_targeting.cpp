@@ -73,8 +73,12 @@ std::optional<FlightTargetInfo> FlightTargeting::info(const entt::registry& enti
                                                     const PhysicsWorld& physics, const Terrain& terrain) const
 {
     if (!liveAircraft(entities, observer) || !liveAircraft(entities, target_)) return std::nullopt;
-    const auto body = physics.bodyState(target_);
-    const auto ownBody = physics.bodyState(observer);
+    const auto readBody = [&](entt::entity entity) {
+        if (const auto* replica = entities.try_get<ReplicatedFlightPose>(entity)) return replica->body;
+        return physics.bodyState(entity);
+    };
+    const auto body = readBody(target_);
+    const auto ownBody = readBody(observer);
     const auto delta = body.transform.position - ownBody.transform.position;
     const float range = glm::length(delta);
     return FlightTargetInfo{target_, body.transform.position, range, glm::length(body.linearVelocity),

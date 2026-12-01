@@ -25,6 +25,39 @@ void VoxelGrid::set(glm::ivec3 p, std::uint8_t material) { cells_.at(index(p)) =
 glm::vec3 VoxelGrid::center(glm::ivec3 p) const { return origin_ + (glm::vec3{p} + 0.5f) * cellSize_; }
 std::size_t VoxelGrid::count() const { return std::ranges::count_if(cells_, [](auto c) { return c != 0; }); }
 void VoxelGrid::clear() { std::ranges::fill(cells_, 0); }
+std::optional<VoxelHit> VoxelGrid::trace(glm::vec3 start, glm::vec3 end) const
+{
+    const auto delta = end - start;
+    float enter = 0, exit = 1;
+    glm::vec3 normal{0,1,0};
+    const auto maximum = origin_ + glm::vec3{size_} * cellSize_;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        if (std::abs(delta[axis]) < 1e-8f)
+        {
+            if (start[axis] < origin_[axis] || start[axis] >= maximum[axis]) return std::nullopt;
+            continue;
+        }
+        float low = (origin_[axis] - start[axis]) / delta[axis];
+        float high = (maximum[axis] - start[axis]) / delta[axis];
+        if (low > high) std::swap(low, high);
+        if (low > enter)
+        {
+            enter = low;
+            normal = glm::vec3{0}; normal[axis] = delta[axis] > 0 ? -1.0f : 1.0f;
+        }
+        exit = std::min(exit, high);
+        if (enter > exit) return std::nullopt;
+    }
+    // Nudge inside the bounds to choose the entered cell at a negative-facing edge.
+    const float from = std::min(exit, enter + 1e-6f);
+    auto hit = traceVoxelCells(start + delta * from - origin_, start + delta * exit - origin_, cellSize_,
+                              [this](glm::ivec3 cell) { return get(cell) != 0; });
+    if (!hit) return std::nullopt;
+    if (hit->fraction == 0) { hit->fraction = enter; hit->normal = normal; }
+    else hit->fraction = from + hit->fraction * (exit - from);
+    return hit;
+}
 glm::vec3 VoxelGrid::centroid() const
 {
     glm::vec3 sum{0};

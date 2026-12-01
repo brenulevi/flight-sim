@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include "airplane_mesh.h"
 #include "flight_math.h"
 #include "terrain/terrain.h"
@@ -20,35 +21,113 @@ namespace
 }
 
 AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physics, const Terrain& terrain,
-                                   std::shared_ptr<Material> material)
+                                   std::shared_ptr<Material> material, bool simulated)
     : entities_(entities),physics_(physics),terrain_(terrain),crush_(terrain)
 {
-    const AirplaneMesh meshes;
+    std::optional<AirplaneMesh> meshes;
+    if (material) meshes.emplace();
     const auto create=[&](auto mesh,entt::entity parent,glm::vec3 position) {
         const auto e=entities_.create();
         entities_.emplace<Transform>(e,Transform{position});
-        entities_.emplace<MeshRenderer>(e,std::move(mesh),material);
+        if (material) entities_.emplace<MeshRenderer>(e,std::move(mesh),material);
         if (parent!=entt::null) entities_.emplace<Parent>(e,parent);
         return e;
     };
-    entity_=create(meshes.airframe(),entt::null,glm::vec3{0});
-    originalMeshes_[0]=meshes.airframe();
+    if (meshes) originalMeshes_[0] = meshes->airframe();
+    entity_ = create(originalMeshes_[0], entt::null, glm::vec3{0});
     entities_.emplace<Aircraft>(entity_).aim=directionFromAngles(-0.5f,0);
     for (std::size_t i=0; i<2; ++i)
     {
-        wings_[i]=create(meshes.wing(i),entity_,AirplaneMesh::wingCenters[i]);
-        surfaces_[i]=create(meshes.surface(i),wings_[i],AirplaneMesh::partOrigins[i+3]-AirplaneMesh::wingCenters[i]);
-        originalMeshes_[i+1]=meshes.wing(i);
-        originalMeshes_[i+3]=meshes.surface(i);
+        if (meshes)
+        {
+            originalMeshes_[i+1] = meshes->wing(i);
+            originalMeshes_[i+3] = meshes->surface(i);
+        }
+        wings_[i] = create(originalMeshes_[i+1], entity_, AirplaneMesh::wingCenters[i]);
+        surfaces_[i] = create(originalMeshes_[i+3], wings_[i], AirplaneMesh::partOrigins[i+3] - AirplaneMesh::wingCenters[i]);
     }
     for (std::size_t i=2; i<4; ++i)
     {
-        surfaces_[i]=create(meshes.surface(i),entity_,AirplaneMesh::partOrigins[i+3]);
-        originalMeshes_[i+3]=meshes.surface(i);
+        if (meshes) originalMeshes_[i+3] = meshes->surface(i);
+        surfaces_[i] = create(originalMeshes_[i+3], entity_, AirplaneMesh::partOrigins[i+3]);
     }
-    physics_.attachCompound(entity_,structure_.colliders(),Aircraft::mass,bodyProperties);
-    entities_.emplace<ParticleEmitter>(entities_.create(),voxelDebris_.system());
-    reset();
+    if (material)
+    {
+        voxelDebris_.emplace();
+        emitter_ = entities_.create();
+        entities_.emplace<ParticleEmitter>(emitter_, voxelDebris_->system());
+    }
+    if (simulated)
+    {
+        physics_.attachCompound(entity_,structure_.colliders(),Aircraft::mass,bodyProperties);
+        reset();
+    }
+}
+
+AircraftInstance::~AircraftInstance()
+{
+    for (const auto& debris : debris_) entities_.destroy(debris.entity);
+    if (emitter_ != entt::null) entities_.destroy(emitter_);
+    for (const auto surface : surfaces_) entities_.destroy(surface);
+    for (const auto wing : wings_) entities_.destroy(wing);
+    entities_.destroy(entity_);
+}
+
+void AircraftInstance::setVisible(bool visible)
+{
+    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
+    for (const auto part : parts)
+        if (auto* renderer = entities_.try_get<MeshRenderer>(part)) renderer->visible = visible;
+}
+
+void AircraftInstance::setReplicaPose(const BodyState& body)
+{
+    entities_.get<Transform>(entity_) = body.transform;
+    entities_.emplace_or_replace<ReplicatedFlightPose>(entity_, body);
+    animate();
+}
+
+void AircraftInstance::restoreStructure()
+{
+    if (voxelDebris_) voxelDebris_->clear();
+    structure_.reset();
+    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
+    for (std::size_t i=0; i<parts.size(); ++i)
+    {
+        if (auto* renderer = entities_.try_get<MeshRenderer>(parts[i]))
+        {
+            renderer->mesh = originalMeshes_[i];
+            renderer->visible = true;
+        }
+    }
+    for (std::size_t i=0; i<meshedCounts_.size(); ++i) meshedCounts_[i]=structure_.part(i).count();
+    damageRevision_ = 0;
+    damageMask_.clear();
+}
+
+void AircraftInstance::resetReplica() { restoreStructure(); }
+
+std::span<const std::uint8_t> AircraftInstance::damageMask() const
+{
+    if (damageMask_.empty()) damageMask_ = structure_.damageMask();
+    return damageMask_;
+}
+
+bool AircraftInstance::applyReplicaDamage(std::span<const std::uint8_t> mask, const BodyState& body, bool emitDebris)
+{
+    std::vector<AircraftVoxel> chips;
+    if (!structure_.applyDamageMask(mask, chips)) return false;
+    damageMask_.clear();
+    refreshDamageMeshes();
+    if (state().obliterated) setVisible(false);
+    if (emitDebris && voxelDebris_ && !chips.empty())
+    {
+        glm::vec3 center{0};
+        for (const auto& chip : chips) center += chip.center;
+        center = body.transform.position + body.transform.rotation * (center / static_cast<float>(chips.size()));
+        voxelDebris_->emit(chips, body, {center, {0,1,0}, 12.0f, body.linearVelocity}, rotations());
+    }
+    return true;
 }
 
 void AircraftInstance::reset()
@@ -61,14 +140,7 @@ void AircraftInstance::reset()
     const float heading=std::atan2(aim.x,-aim.z);
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     debris_.clear();
-    voxelDebris_.clear();
-    structure_.reset();
-    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
-    for (std::size_t i=0; i<parts.size(); ++i)
-    {
-        auto& renderer=entities_.get<MeshRenderer>(parts[i]);
-        renderer.mesh=originalMeshes_[i]; renderer.visible=true;
-    }
+    restoreStructure();
     if (aircraft.obliterated) physics_.attachCompound(entity_,structure_.colliders(),Aircraft::mass,bodyProperties);
     else physics_.replaceCompound(entity_,structure_.colliders(),Aircraft::mass);
     aircraft=Aircraft{};
@@ -80,7 +152,6 @@ void AircraftInstance::reset()
     physics_.resetBody(entity_,{position,yaw*trim},aircraft.aim*55.0f,glm::vec3{0});
     crushing_=true; setCrushing(false);
     crush_.rebuild(structure_);
-    for (std::size_t i=0; i<meshedCounts_.size(); ++i) meshedCounts_[i]=structure_.part(i).count();
     impact_.reset();
     structureDirty_=colliderDirty_=false;
     aircraft.telemetry.airspeed=55;
@@ -118,6 +189,65 @@ void AircraftInstance::crash(const StaticImpact& impact)
     impact_=impact;
     structureDirty_=colliderDirty_=true;
     commitDamage();
+}
+
+std::optional<VoxelHit> AircraftInstance::traceProjectile(glm::vec3 start, glm::vec3 end,
+    const BodyState& previous, const BodyState& current) const
+{
+    if (state().obliterated) return std::nullopt;
+    const auto a = glm::conjugate(previous.transform.rotation) * (start-previous.transform.position);
+    const auto b = glm::conjugate(current.transform.rotation) * (end-current.transform.position);
+    std::optional<VoxelHit> nearest;
+    const auto parts = rotations();
+    for (std::size_t i = 0; i < parts.size(); ++i)
+    {
+        const auto hinge = AirplaneMesh::partOrigins[i];
+        auto hit = structure_.part(i).trace(hinge+glm::conjugate(parts[i])*(a-hinge),
+                                             hinge+glm::conjugate(parts[i])*(b-hinge));
+        if (!hit || (nearest && hit->fraction >= nearest->fraction)) continue;
+        hit->normal = current.transform.rotation * parts[i] * hit->normal;
+        nearest = hit;
+    }
+    return nearest;
+}
+
+void AircraftInstance::projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius)
+{
+    if (state().obliterated) return;
+    const auto body = physics_.bodyState(entity_);
+    const auto centerOfMass = body.transform.position+body.transform.rotation*body.centerOfMass;
+    const auto relative = velocity-body.linearVelocity-glm::cross(body.angularVelocity,point-centerOfMass);
+    const float energy = 0.5f*mass*glm::dot(relative,relative);
+    // Small arms chip a local volume. Higher-energy ammunition can use the same
+    // path with a larger profile; repeated cuts can sever spars or control surfaces.
+    const float radius = std::clamp(cutRadius*std::sqrt(energy/2888.0f),0.06f,0.65f);
+    const auto local = glm::conjugate(body.transform.rotation)*(point-body.transform.position);
+    const auto parts = rotations();
+    std::vector<AircraftVoxel> chips;
+    for (std::size_t i = 0; i < parts.size(); ++i)
+    {
+        const auto hinge = AirplaneMesh::partOrigins[i];
+        const auto p = hinge+glm::conjugate(parts[i])*(local-hinge);
+        const auto& grid = structure_.part(i);
+        const auto low = glm::max(glm::ivec3{0},glm::ivec3{glm::floor((p-glm::vec3{radius}-grid.origin())/grid.cellSize())});
+        const auto high = glm::min(grid.size()-1,glm::ivec3{glm::floor((p+glm::vec3{radius}-grid.origin())/grid.cellSize())});
+        for (int z=low.z; z<=high.z; ++z) for (int y=low.y; y<=high.y; ++y) for (int x=low.x; x<=high.x; ++x)
+        {
+            const glm::ivec3 cell{x,y,z};
+            const auto center = grid.center(cell);
+            const auto material = grid.get(cell);
+            if (!material || glm::distance(center,p)>radius) continue;
+            if (structure_.remove(i,cell)) chips.push_back({center,material,i});
+        }
+    }
+    if (chips.empty()) return;
+    structureDirty_ = colliderDirty_ = true;
+    // Absorb the round's relative momentum at the impact point, including torque.
+    const auto properties = physics_.massProperties(entity_);
+    const auto impulse = relative*mass;
+    physics_.setVelocity(entity_,body.linearVelocity+impulse*properties.inverseMass,
+        body.angularVelocity+properties.inverseInertia*glm::cross(point-centerOfMass,impulse));
+    if (voxelDebris_) voxelDebris_->emit(chips,body,{point,normal,12,relative*0.015f},parts);
 }
 
 void AircraftInstance::beforeStep(float seconds, const TerrainCollision* collision)
@@ -165,7 +295,7 @@ void AircraftInstance::removeVoxels(std::span<const std::size_t> indices, const 
     // Crushed material is pushed back out of the ground along the contact normal.
     const auto impact=impact_ ? StaticImpact{centroid,impact_->normal,impact_->closingSpeed,impact_->velocity}
                               : StaticImpact{centroid,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-    voxelDebris_.emit(chips,body,impact,rotations());
+    if (voxelDebris_) voxelDebris_->emit(chips,body,impact,rotations());
 }
 
 void AircraftInstance::syncCollider()
@@ -179,6 +309,8 @@ void AircraftInstance::commitDamage()
 {
     if (state().obliterated || !structureDirty_) return;
     structureDirty_=false;
+    ++damageRevision_;
+    damageMask_.clear();
     const auto body=physics_.bodyState(entity_);
     auto fragments=structure_.separate();
     if (structure_.count()<minimumIntactVoxels)
@@ -190,24 +322,32 @@ void AircraftInstance::commitDamage()
     auto& aircraft=state();
     structure_.updateAircraft(aircraft);
     syncCollider();
+    refreshDamageMeshes();
+    crush_.rebuild(structure_);
+    animate();
+}
+
+void AircraftInstance::refreshDamageMeshes()
+{
     const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
     for (std::size_t i=0; i<parts.size(); ++i)
     {
         const auto count=structure_.part(i).count();
         if (count==meshedCounts_[i]) continue;
         meshedCounts_[i]=count;
-        auto& renderer=entities_.get<MeshRenderer>(parts[i]);
-        renderer.visible=count!=0;
-        if (renderer.visible) renderer.mesh=AirplaneMesh::uploadVoxels(structure_.part(i),-AirplaneMesh::partOrigins[i]);
+        if (auto* renderer = entities_.try_get<MeshRenderer>(parts[i]))
+        {
+            renderer->visible = count != 0;
+            if (renderer->visible) renderer->mesh = AirplaneMesh::uploadVoxels(structure_.part(i),-AirplaneMesh::partOrigins[i]);
+        }
     }
-    crush_.rebuild(structure_);
-    animate();
 }
 
 void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, const BodyState& body)
 {
     if (fragments.empty()) return;
-    const auto material=entities_.get<MeshRenderer>(entity_).material;
+    const auto* renderer = entities_.try_get<MeshRenderer>(entity_);
+    const auto material = renderer ? renderer->material : nullptr;
     const auto& aircraft=state();
     // Limit construction work too: a pool limit alone still allows thousands of
     // fragments to be created and immediately evicted during one commit.
@@ -219,6 +359,7 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         const auto count=fragment.voxels.count();
         if (count<4 || created==maxRigidFragmentsPerCommit)
         {
+            if (!voxelDebris_) continue;
             const auto size=fragment.voxels.size();
             for (int z=0; z<size.z; ++z) for (int y=0; y<size.y; ++y) for (int x=0; x<size.x; ++x)
                 if (const auto voxel=fragment.voxels.get({x,y,z})) chips.push_back({fragment.voxels.center({x,y,z}),voxel,fragment.part});
@@ -238,7 +379,7 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         const auto orientation=body.transform.rotation*rotation;
         const auto e=entities_.create();
         entities_.emplace<Transform>(e,Transform{worldCenter,orientation});
-        entities_.emplace<MeshRenderer>(e,AirplaneMesh::uploadVoxels(fragment.voxels,-center),material);
+        if (material) entities_.emplace<MeshRenderer>(e,AirplaneMesh::uploadVoxels(fragment.voxels,-center),material);
         const float mass=count*std::pow(fragment.voxels.cellSize(),3)*fragment.density;
         // A compound of merged voxel boxes keeps a torn wing shaped like a wing, so it
         // tumbles and slides instead of rolling like a crate.
@@ -248,11 +389,11 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         debris_.push_back({e,16});
         ++created;
     }
-    if (!chips.empty())
+    if (voxelDebris_ && !chips.empty())
     {
         const float speed=glm::length(body.linearVelocity);
         const StaticImpact impact=impact_ ? *impact_ : StaticImpact{body.transform.position,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-        voxelDebris_.emit(chips,body,impact,rotations());
+        voxelDebris_->emit(chips,body,impact,rotations());
     }
 }
 
@@ -264,7 +405,7 @@ void AircraftInstance::obliterate(const BodyState& body, std::vector<AircraftFra
     const auto voxels=structure_.obliterate();
     const float speed=glm::length(body.linearVelocity);
     const StaticImpact impact=impact_ ? *impact_ : StaticImpact{body.transform.position,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-    voxelDebris_.emit(voxels,body,impact,rotations());
+    if (voxelDebris_) voxelDebris_->emit(voxels,body,impact,rotations());
     // Too little structure is left to be a rigid body: no collider or aerodynamics remain.
     entities_.get<Transform>(entity_)=body.transform;
     physics_.detachBody(entity_);
@@ -280,8 +421,7 @@ void AircraftInstance::obliterate(const BodyState& body, std::vector<AircraftFra
     for (auto& section : aircraft.integrity.wings) section.fraction=0;
     aircraft.integrity.ailerons={0,0};
     aircraft.integrity.airframe=aircraft.integrity.engine=aircraft.integrity.elevator=aircraft.integrity.rudder=0;
-    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
-    for (const auto part : parts) entities_.get<MeshRenderer>(part).visible=false;
+    setVisible(false);
     animate();
 }
 

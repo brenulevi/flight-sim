@@ -8,6 +8,7 @@
 
 #include "physics/physics_world.h"
 #include "rendering/colored_vertex.h"
+#include "voxel_trace.h"
 
 struct VoxelMesh
 {
@@ -33,6 +34,7 @@ public:
     void clear();
     glm::vec3 centroid() const;
     std::size_t cutSphere(glm::vec3 center, float radius);
+    std::optional<VoxelHit> trace(glm::vec3 start, glm::vec3 end) const;
     // Groups without a structural attachment become separate, tightly bounded volumes.
     std::vector<VoxelGrid> detach(const std::function<bool(glm::vec3)>& attached);
     VoxelMesh mesh(std::span<const glm::vec3> palette, glm::vec3 offset = {},

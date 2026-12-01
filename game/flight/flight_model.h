@@ -77,6 +77,10 @@ struct Aircraft
     }
 };
 
+struct PlayerAircraft {};
+
+struct ReplicatedFlightPose { BodyState body; };
+
 struct FlightForces
 {
     glm::vec3 force{0.0f};
