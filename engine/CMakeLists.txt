@@ -1,0 +1,51 @@
+add_library(engine STATIC
+    application.cpp
+    scene/environment.cpp
+    scene/scene.cpp
+    scene/scene_manager.cpp
+    platform/input.cpp
+    platform/window.cpp
+    physics/physics_world.cpp
+    rendering/image_data.cpp
+    rendering/index_buffer.cpp
+    rendering/lighting.cpp
+    rendering/material.cpp
+    rendering/mesh.cpp
+    rendering/perspective_camera.cpp
+    rendering/orthographic_camera.cpp
+    ui/bitmap_font.cpp
+    ui/ui_canvas.cpp
+    ui/ui_renderer.cpp
+    particles/particle_system.cpp
+    particles/particle_renderer.cpp
+    rendering/renderer.cpp
+    rendering/render_system.cpp
+    rendering/scene_renderer.cpp
+    rendering/shader.cpp
+    rendering/shadow_map.cpp
+    rendering/texture_2d.cpp
+    rendering/texture_cube.cpp
+    rendering/vertex_array.cpp
+    rendering/vertex_buffer.cpp
+    rendering/vertex_buffer_layout.cpp
+)
+target_compile_features(engine PUBLIC cxx_std_20)
+target_include_directories(engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(engine SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/vendor/stb")
+target_compile_definitions(engine PUBLIC
+    GLFW_INCLUDE_NONE
+    ENGINE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+)
+target_link_libraries(engine
+    PUBLIC glfw glad glm::glm EnTT::EnTT
+    PRIVATE Threads::Threads Jolt::Jolt
+)
+
+# Games provide configureGame(); tools and tests can link engine with their own main.
+add_library(engine-entry STATIC entry_point.cpp)
+target_link_libraries(engine-entry PUBLIC engine)
+
+foreach(shader IN ITEMS shadow.vert shadow.frag point_shadow.frag skybox.vert skybox.frag wireframe.vert wireframe.frag
+                        ui.vert ui.frag particles.vert particles.frag)
+    configure_file("assets/shaders/${shader}" "shaders/${shader}" COPYONLY)
+endforeach()

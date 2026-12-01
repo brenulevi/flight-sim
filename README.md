@@ -2,22 +2,219 @@
 
 MineFlight starts in the air in a single-engine airplane.
 
+A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starting area. Its blue **AI** marker shows its distance when visible. The autopilot uses the same flight physics as your airplane, surveys terrain before spawning, checks the terrain ahead, and manages throttle and stall recovery. It cruises roughly 300 m above the highest terrain along its patrol. Your controls and **R** restart affect your own airplane; the AI keeps flying its route.
+
 - **Mouse** or **arrow keys** to aim the flight path. The amber ring marks your aim, the green cross marks the airplane's nose, and the small green circle with wings marks the actual flight path.
 - **W** pitches the nose down. **S** pitches it up. Hold **A / D** to roll continuously left or right. Full bank assist resumes when you release the roll key. While any of these keys is held, the aim marker follows the airplane's nose. Mouse and arrow-key aim resume from the nose direction at release.
 - **Shift / Ctrl** increases or decreases throttle. **X** cuts throttle to idle.
-- **R** to restart in the air above your current location. **V** switches between the airplane and the free camera.
+- **R** to restart in the air above your current location. **V** cycles camera zoom through **1x / 1.5x / 2.5x**. **F4** switches between the airplane and the detached free camera.
+- Hold **Z** for **4x aiming zoom** and finer mouse aiming. Release it to restore your selected **V** zoom level.
+- Hold **C** and move the mouse to look around your airplane while keeping the flight-path target fixed. Release **C** to smoothly return to the chase view. **WASD** and throttle controls remain available while looking around.
+- **Middle mouse button** designates the aircraft nearest the amber aim ring (screen center in free camera). A lock turns the aim ring and target marker red and shows range, speed, altitude above terrain, and closing speed; positive closing speed means you are getting closer. The lock follows the aircraft offscreen with an edge indicator. Click the locked aircraft again or click empty space to release it. Terrain blocking the view, destruction, or range beyond 8 km clears the lock.
 - **Esc** releases the mouse. **Left-click** in the window to capture it again.
 
 The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the left, and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
 
 The flight model applies lift, induced and parasitic drag, side force, propeller thrust, and three-axis moments to a Jolt rigid body. It uses coefficients tuned for a generic light airplane. The simulation starts airborne and uses the airframe for ground contact.
 
-A hard terrain impact cuts the engine, breaks off the wings, and throws up dirt and dust. The fuselage and wings can bounce and tumble as separate rigid bodies. Steep impacts dig deeper, rounder craters. Glancing impacts gouge the ground in the direction of travel and pile soil along the rim. The terrain collision shape follows the crater, and dirt clods bounce off the changed surface. Press **R** to fly again. Craters remain until you exit.
+Impacts progressively cut 10 cm voxels from the airplane. A clipped wingtip reduces lift on that side while the airplane continues flying; severing a spar releases the disconnected wing and its unsupported aileron as rigid debris. Engine damage reduces thrust and allows gliding, and lost control surfaces reduce their respective control authority. Twelve wing sections calculate local airflow and moments, including unequal lift and changes to mass, center of mass, and inertia. The HUD shows surviving wing area and engine health after damage. Ground contact crushes the airframe progressively (`game/flight/aircraft_crush.h`). Every physics step, the voxels about to touch terrain are grouped by contact face; each group can carry the crush load of the voxel columns it presents to the ground (engine bay 4 kN, cabin and tail cone 1.8 kN, wings 0.9 kN, control surfaces 0.5 kN per 10 cm column). When stopping the approach needs more than that, the structure yields: only the crush load is applied, the rigid contact is disabled for the step, and voxels that end up inside the ground are removed. Energy is absorbed as force times crushed distance, so a 15 m/s nose-in dents the cowling, 30 m/s consumes the engine bay at roughly 40 g, and around 55–70 m/s consumes the airframe while the wings tear off. A wingtip touch has little effective mass and chips the tip while yawing the airplane. Gentle contacts (resting, belly sliding) are rigid with no rebound and 0.45 friction, and sliding abrades the skin. When less than 35% of the main airframe or 40% of total mass remains, the HUD shows **CRASHED** and controls stop, but the wreck stays physical. When fewer than 150 voxels remain attached, or the airframe core is destroyed, the airplane breaks apart: large pieces become rigid wreckage, and the remainder scatters as colored 3D cubes (**DESTROYED**). Press **R** to restore the airplane and clear its debris.
+
+Terrain impacts remove actual 50 cm voxels in a local region, with rounder cuts for steep impacts and elongated cuts for glancing impacts. Edits can leave roofs and cavities; nearby rendering and Jolt collision use the same edited geometry. Untouched terrain and distant LOD retain procedural height samples. Terrain edits survive chunk streaming and aircraft resets, until the flight scene is unloaded. Dirt and dust use particles; unsupported terrain collapse and material-specific fracture strengths are not implemented in this first version.
+
+Voxel meshes merge coplanar exposed faces, and the surviving aircraft collider merges solid regions into boxes. Each damage commit creates at most eight rigid fragments, with 24 in total. Each fragment uses a compound of merged voxel boxes and has a 16-second lifetime. Extra fragments and fatal crashes use a separate pool of up to 65,536 individual cube particles, rendered with one instanced draw; the current airplane contains 8,856 voxels. Cube debris has gravity, cached terrain bounce/settling, and a 5–8 second lifetime, without voxel-to-voxel rigid-body collisions. Restart clears both pools.
+
+Crushing runs every physics step, but connectivity, fragments, meshes, mass and the aircraft collider are committed once per frame. Craters are carved at most every 0.12 seconds. Terrain collider and visual rebuilds after a crater run on workers, and the old collider stays active until its replacement is installed, at most one per frame. While a collider near the aircraft is older than the terrain, or a contact closes faster than 2.5 m/s, the crush model resolves the aircraft's terrain contacts instead of Jolt, so a stale or half-voxel-misaligned collider cannot stop the airplane rigidly. In Debug builds, Jolt and the destruction hot paths compile with `-O2`; turn off `MINE_FLIGHT_OPTIMIZE_JOLT_IN_DEBUG` and `MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG` to step through them. Physics runs at 120 Hz with at most eight substeps per update and drops excess catch-up time after a stall. Visual cube debris advances once per frame rather than once per physics substep.
 
 In free camera, **WASD** moves, **Space / Left Ctrl** changes altitude, **Left Shift** boosts, and **R** drops the rigid-body cube. Launch `mine-flight --sandbox` to open the material and lighting demo. Jolt simulates the airplane and cube at 120 Hz against the same stepped terrain geometry used for rendering.
 
-Press **F3** to toggle a terrain wireframe overlay. Gold lines mark chunk boundaries.
+Press **F2** to switch between flight and the material/lighting sandbox. Switching creates a fresh scene. Press **F3** to toggle a terrain wireframe overlay. Gold lines mark chunk boundaries.
 
-The terrain stores one height per column and meshes the surface and exposed sides. Broad, winding valleys run between mountain ranges, with cross-valleys opening lower passes through the ridges. High slopes turn rocky and the tallest summits carry snow. Each chunk covers 128 × 128 world units. A background worker builds nearby chunks, and the render thread uploads up to three per frame and skips chunks outside the camera frustum.
+The terrain stores one height per column and meshes the surface and exposed sides. Broad, winding valleys run between mountain ranges, with cross-valleys opening lower passes through the ridges. High slopes turn rocky and the tallest summits carry snow. Each full-detail chunk covers 128 × 128 world units.
+
+Terrain uses a quadtree with full detail within at least eight chunks of the camera and progressively larger, simpler tiles farther away. All levels keep horizontal column tops, vertical sides, and flat face normals, preserving the blocky mountain style. Each level doubles the column width; no smooth height ramps are generated. Detail bands advance in eight-chunk steps. The default horizon is 64 chunks (8,192 world units), configured by `TerrainLod::viewRadius` in `game/terrain/terrain_lod.h`; `detailRadius` controls the full-detail area. Fog follows the horizon, and the flight camera's far plane is twice that distance. Tile alignment can extend a detail band or the horizon beyond its minimum radius.
+
+| Level | Tile width | Surface sample spacing |
+| --- | --- | --- |
+| 0 | 128 units | 4-unit stepped columns, including exposed sides |
+| 1 | 256 units | 8-unit columns |
+| 2 | 512 units | 16-unit columns |
+| 3 | 1,024 units | 32-unit columns |
+| 4 | 2,048 units | 64-unit columns |
+
+A background worker builds coarse coverage first, then refines toward the camera. The render thread uploads at most 12 tiles and about 2 MiB per frame (one oversized tile can exceed the byte budget). A resident parent stays visible until its children cover the whole tile; old children can cover a coarsening tile while its parent loads. Vertical boundary walls hide gaps between column sizes. Transitions replace geometry without morphing, so some detail popping remains. An extra cache retains recently used tiles within a budget based on the current plan.
+
+The engine frustum-culls submitted tiles. Levels 2–4 receive sunlight but do not cast shadows. Physics continues to build full-resolution terrain only near dynamic bodies. Craters refresh resident detailed meshes immediately and invalidate distant tiles for background rebuilding; stale in-flight meshes are retried. Distant columns approximate small edits and do not reproduce caves or overhangs. `TerrainStreamer::stats()` exposes resident/pending tile counts, visible counts by level, and submitted triangle counts. **F3** shows the actual LOD geometry and gold tile boundaries.
 
 The project requires CMake 3.28 or newer. CMake fetches pinned EnTT 4.0.0 and Jolt Physics 5.7.0 source archives on the first build.
+
+## Build and run
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+./build/mine-flight
+./build/mine-flight --sandbox
+ctest --test-dir build --output-on-failure
+```
+
+The executable stays in the build directory. Shaders and textures are copied into the engine and game build directories; their paths are configured at build time, so launching from another working directory also works.
+
+## Repository layout
+
+```text
+engine/
+  entry_point.cpp    Shared executable entry point
+  game.h             Game startup configuration contract
+  application.*      Window/renderer lifecycle and scene execution
+  scene/             Scene interface, scene manager, and environment settings
+  platform/          Window and input
+  rendering/         Renderer, cameras, meshes, materials, and OpenGL resources
+  ui/                UI canvas, bitmap text, and orthographic rendering
+  particles/         Reusable particle simulation, billboard and instanced cube rendering
+  ecs/               Shared entity components
+  physics/           Rigid bodies, static mesh colliders, and impact reporting
+  assets/shaders/    Shared shadow shaders
+game/
+  game.cpp           Startup settings, scene registration, and initial scene selection
+  scenes/            Flight scene and material/lighting sandbox
+  flight/            World simulation, aircraft parts, controls, camera, crash handling, and HUD
+  terrain/           Generation, streaming, and terrain collision management
+  voxel/             CPU voxel volumes, surface meshing, and collision box merging
+  effects/           Impact particles
+  assets/            Game shaders and textures
+cmake/               Third-party dependency configuration
+tests/               Physics, lighting, and optional OpenGL rendering checks
+vendor/              Bundled GLAD and stb headers/source
+```
+
+The `mine-flight` executable links `engine-entry`, which provides `main`, and `mine-flight-game`, which contains the game scenes and systems. Both use the `engine` static library. Tests and tools can link `engine` directly with their own entry points. Dependencies flow from game to engine to third-party libraries. The engine's include paths exclude the game directory, and it does not depend on game types or game assets. Headers stay beside their implementations.
+
+Game rules belong in `game/`: aircraft controls and forces, camera behavior, terrain generation, crater behavior, and crash effects. `TerrainCollision` chooses nearby terrain chunks, uploads their geometry through the engine's static-mesh API, and refreshes colliders after craters. Physics owns the underlying bodies and removes them when their entities are destroyed. Keep `TerrainCollision` scoped inside the lifetimes of its registry, physics world, and terrain.
+
+Build only the engine with `cmake --build build --target engine`. Set `-DBUILD_TESTING=OFF` at configure time to omit the headless tests.
+
+## ECS lighting
+
+`engine/ecs/components.h` defines `DirectionalLightComponent`, `PointLightComponent`, and `SpotLightComponent`. Point, spot, and directional lights require `Transform`: position locates point and spot lights, rotation aims directional and spot lights along local -Z, and a directional light's position centers its shadow volume. Colors are linear RGB light contributions and can exceed 1 for brighter lights.
+
+```cpp
+const auto lamp = entities.create();
+entities.emplace<Transform>(lamp, Transform{{0, 5, 0}});
+entities.emplace<PointLightComponent>(lamp, glm::vec3{1.0f, 0.8f, 0.6f}, 15.0f);
+// The engine collects scene lights automatically each frame.
+```
+
+`collectSceneLighting` reads current component and transform values each frame. The current material renderer supports one directional, one point, and one spot light; extraction reports an error for duplicates, missing transforms, or invalid shadow settings. Missing light types contribute zero illumination. The sandbox creates its lights as entities. The flight scene stores its sun in ECS, using its terrain shader and camera-following sun shadow volume. Ambient lighting belongs to the scene environment.
+
+## Scenes and environment
+
+Game scenes derive from `engine/scene/scene.h`. `Scene` owns an entity registry, a perspective camera, and a `SceneEnvironment`, exposes `registry()`, `camera()`, and `environment()` for editing, and defines `update(const SceneUpdate&)`. Scenes configure and update state; the engine renders them automatically. The engine's `Application` owns the window, renderer, timing, event polling, and scene execution. The engine entry point calls the game-provided `configureGame(arguments)` hook, creates `Application`, registers the game's scene factories, requests the initial scene, and enters the loop. The engine's `SceneManager` owns the active scene. Factories construct scenes lazily with a current OpenGL context; the active scene is released before the context closes, including when an update, render, or transition throws. `status()` supplies a window title and `capturesCursor()` selects mouse capture behavior. Frame updates include timing, input, cursor capture state, logical window dimensions, and a reference to the scene manager; the engine builds the rendering view from the scene camera and framebuffer dimensions.
+
+Configure global lighting, sky, and fog in each scene's constructor:
+
+```cpp
+environment().ambientLight = {0.22f, 0.24f, 0.27f};
+environment().sky.color = {0.62f, 0.76f, 0.87f};
+environment().fog = {true, environment().sky.color, 700.0f, 1280.0f};
+```
+
+A sky can use a solid color or a cubemap. Construct `TextureCube` with six equally sized square image paths in +X, -X, +Y, -Y, +Z, -Z order, then assign it to `environment().sky.skybox`. Cubemap loading preserves image row order. Sky rotation in radians and intensity are configurable. The background follows camera rotation and ignores camera translation, and it leaves the depth buffer available for world geometry. Textures require a current OpenGL context during creation and destruction. Both shipped scenes retain their solid backgrounds by default.
+
+`Application` calls `Renderer::renderScene(scene, width, height)`. The engine collects meshes and lights from the scene registry, obtains its camera and environment, and runs the standard sky, shadow, and material passes. `Renderer::beginScene(environment, view)` clears the frame and draws its skybox when present. The lower-level render-queue overload remains available for specialized tools and tests. Dedicated effect passes can use `applyEnvironment` on a compatible active shader for ambient light and fog uniforms. Fog blends toward its configured color over horizontal distance from the camera, independently of sky color. It is disabled by default. Invalid fog distances and sky intensity/rotation are rejected.
+
+The optional rendering checks require a display and OpenGL 3.3:
+
+```sh
+cmake -S . -B build -DMINE_FLIGHT_RENDER_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+## Entry point and scene changes
+
+`game/game.cpp` implements `configureGame(std::span<const std::string_view>)`, returning window settings, an initial scene ID, and a registration callback. The game provides no `main`. Its registration callback associates scene IDs with lazy factories:
+
+```cpp
+scenes.registerScene("flight", [] { return std::make_unique<FlightScene>(); });
+scenes.registerScene("sandbox", [] { return std::make_unique<SandboxScene>(); });
+```
+
+A scene requests a transition from its update using the manager supplied in `SceneUpdate`:
+
+```cpp
+frame.scenes.requestScene("sandbox");
+```
+
+The current scene finishes the frame, then `Application` applies the pending change before the next update. The last request in a frame wins; selecting the already active scene is a no-op. Unknown IDs, duplicate registrations, and invalid factories report errors. If construction of the replacement fails, the manager leaves the previous scene intact; an exception escaping the application loop shuts it down and releases the active scene.
+
+`onEnter()` runs when a scene becomes active, and `onExit() noexcept` runs before it is unloaded. Each switch constructs a new scene and discards the old registry and environment, so returning to flight starts a new world. The application resets scene elapsed time, applies the new cursor policy, and refreshes the title on transition. `SceneManager::applyPendingChange()` is an engine loop operation and must only be called between frames. `clear()` unloads the current scene and cancels pending requests while retaining registered factories.
+
+## Meshes, materials, and rendering
+
+`MeshRenderer` components hold a shared mesh, a shared material, visibility, and a shadow-casting flag. `Material` owns references to its shader and optional diffuse/specular maps, plus its tint. Materials may share the same shader while keeping different surface parameters. Vertex-colored materials need no textures; shaders declaring texture samplers require both maps. `Shader` is noncopyable so sharing a material never copies an OpenGL program handle.
+
+`Transform` supplies position, rotation, and scale. With a `Parent` component, these values are local to the parent; otherwise they are world coordinates. The engine calls `collectRenderItems` to combine that hierarchy and append visible mesh entities to its render queue. Missing resources, invalid parents, and hierarchy cycles are reported. Parented lights use the same hierarchy.
+
+```cpp
+auto material = std::make_shared<Material>(sharedShader);
+material->tint = {1.0f, 0.8f, 0.6f};
+const auto entity = registry().create();
+registry().emplace<Transform>(entity);
+registry().emplace<MeshRenderer>(entity, sharedMesh, material);
+
+// Set up the engine-owned camera. Application handles drawing the scene.
+camera().lookAt({0, 2, 5}, {0, 0, 0});
+```
+
+The renderer selects each item's material and supplies standard camera, lighting, and environment uniforms when the shader declares them. Mesh shaders use position at attribute 0 and a `model` matrix. Both scenes use this path. Terrain streaming submits bounded chunk meshes into the same queue; the renderer culls them separately against the camera and shadow volumes. It also owns shadow shaders, maps, cache invalidation, and the optional wireframe overlay pass. Directional-light components configure shadow resolution, depth extent, texel snapping, and polygon offset. Mesh identities and transforms keep cached shadows correct when geometry is replaced or objects move.
+
+`FlightScene` configures the environment and sunlight and coordinates `FlightWorld`, `FlightControls`, `FlightCamera`, and the HUD. `FlightCamera` updates the engine-owned scene camera; neither game scene implements a `render()` function or owns a frame render queue. `FlightWorld` owns terrain streaming/collision, physics, and impact effects. `AircraftInstance` creates the airframe, wings, and four control surfaces as mesh-renderer entities; animation updates their transforms. Damage replaces affected part meshes, updates the retained body, and creates independent voxel-fragment entities; reset restores the original geometry. `AircraftStructure` owns voxel cuts, connectivity, and surviving flight-surface metrics. `AircraftCrush` decides each step whether ground contact holds or crushes the structure. `AircraftCrashSystem` turns the strongest crushing contact of each frame into a crater and particles. The renderer has no aircraft-specific branches. The HUD contains only flight-specific layout and telemetry and builds an engine UI canvas. Impact particles are a game emission preset over the engine particle system; the engine discovers and draws their emitter component automatically.
+
+## Additional render sources and passes
+
+Normal game scenes need no rendering override. The engine always collects their visible `MeshRenderer` entities and lights. For specialized data such as streamed terrain, register an extra geometry source during scene setup:
+
+```cpp
+addRenderSource([this](RenderQueue& queue) {
+    world_.submitTerrain(queue, showWireframe_);
+});
+```
+
+Extra sources append geometry only; they do not collect the registry again or execute the frame. Register low-level custom effects with `addEffectPass` and low-level custom overlays with `addOverlayPass`. Normal text and shape interfaces use `addUiLayer` and the engine UI canvas. These callbacks receive a `RenderView` containing framebuffer dimensions, projection, view, and camera position. `view.viewProjection()` supplies the combined matrix. Register callbacks before frame rendering starts, while their scene-owned dependencies are alive.
+
+The engine executes ECS collection, additional geometry sources, the standard scene render, particle emitters, custom effect passes, UI layers, and custom overlay passes in that order. Effects start with depth testing and alpha blending enabled and depth writes disabled. Overlays start with depth testing and writes disabled and alpha blending enabled. The engine restores the ordinary world rendering state and releases borrowed queue references after the frame, including when a callback throws. The game supplies particle presets and HUD content; the engine owns their simulation/drawing primitives and schedules rendering.
+
+## UI and text
+
+`engine/ui` provides a CPU-side `UiCanvas`, a built-in 5x7 monospace bitmap font, and a batched GPU renderer. It supports triangles, rectangles, thick lines, outlines, circles, text measurement, and multiline ASCII text. Lowercase uses uppercase glyphs; unsupported glyphs use a question mark. This is a drawing foundation; interactive widget behavior and HUD layout are supplied by the game.
+
+Register a UI layer during scene setup (include `ui/ui_canvas.h` when using its methods):
+
+```cpp
+addUiLayer([](UiCanvas& ui, const RenderView&) {
+    ui.rectangle({12, 12}, {180, 40}, {0, 0, 0, 0.5f});
+    ui.text({20, 20}, "Hello", 2.0f, {1, 1, 1, 1});
+});
+```
+
+Each layer starts with an empty canvas in framebuffer-pixel units, with the origin at the top left. `ui.setSize({800, 600})` selects a logical resolution for that layer, which the engine scales to the viewport. The next layer gets its own fresh size and geometry. Projection uses the reusable `OrthographicCamera` in `engine/rendering`; its top/bottom bounds support both ordinary world coordinates and a downward UI Y axis. UI is rendered after particles/effects with alpha blending and without depth testing/writes. The game performs no text shader, vertex-buffer, or draw-call management.
+
+## Particle systems
+
+`engine/particles/ParticleSystem` owns a bounded world-space particle pool with burst emission, delays, lifetimes, acceleration, exponential drag, size changes, alpha fades, and optional heightfield bounce/friction/settling. Overflow discards the oldest particles. Particle appearances include discs, procedural clouds, billboard debris, and 3D voxel cubes. Systems use no GPU resources and can be simulated without a display.
+
+```cpp
+auto particles = std::make_shared<ParticleSystem>(512);
+registry().emplace<ParticleEmitter>(registry().create(), particles);
+ParticleSpawn spark;
+spark.position = {0, 3, 0};
+spark.velocity = {0, 2, 0};
+spark.color = {1, 0.6f, 0.1f, 1};
+particles->emit(spark);
+// Advance from the game's chosen simulation clock:
+particles->update(frame.deltaSeconds);
+```
+
+A height sampler can be passed to `update` for collisions; collision-enabled particles use their configured restitution, friction, and settling thresholds. The game chooses whether to advance at a fixed physics timestep or a frame timestep. `ParticleEmitter` makes a system visible to the engine; it needs no `Transform` because particle positions are already in world space. The renderer draws opaque voxel cubes first with depth writes and one instanced cube draw, then combines visible billboard emitters, sorts their sprites back to front, and draws instanced billboards with world depth testing and no depth writes. Expiring cubes shrink to avoid a large transparent sorting pass. UI and particle renderers preserve depth, blend, and culling state when used directly.
+
+The game's `ImpactParticles` now chooses dirt/dust counts, launch velocities, colors, and motion/fade parameters and supplies its terrain height query. It owns no shaders or GPU buffers. Particle and UI shaders live under engine assets.

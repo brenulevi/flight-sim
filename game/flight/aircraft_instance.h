@@ -1,0 +1,79 @@
+#pragma once
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <entt/entity/registry.hpp>
+
+#include "flight_model.h"
+#include "aircraft_crush.h"
+#include "aircraft_structure.h"
+#include "effects/aircraft_debris.h"
+
+class Material;
+class Terrain;
+class TerrainCollision;
+
+// Creates a mesh hierarchy and updates its animation and rigid-body configuration.
+//
+// Terrain damage is progressive: beforeStep()/afterStep() run around every physics
+// step and crush voxels against the ground (see AircraftCrush). Connectivity,
+// rigid fragments, meshes, mass and the compound collider are committed once per
+// frame by commitDamage(), so a long crash costs one rebuild per frame, not per hit.
+class AircraftInstance
+{
+public:
+    static constexpr std::size_t maxRigidDebris = 24;
+    static constexpr std::size_t maxRigidFragmentsPerCommit = 8;
+    // Below this the aircraft no longer exists as one body: large pieces become rigid
+    // wreckage and the remaining voxels are scattered.
+    static constexpr std::size_t minimumIntactVoxels = 150;
+    AircraftInstance(entt::registry& entities, PhysicsWorld& physics, const Terrain& terrain,
+                     std::shared_ptr<Material> material);
+    void reset();
+    // Immediate local damage at a world point (a sphere cut scaled by closing speed).
+    void crash(const StaticImpact& impact);
+    // Pass the terrain colliders so contact is handed to the crush model while they lag an edit.
+    void beforeStep(float seconds, const TerrainCollision* collision = nullptr);
+    void afterStep();
+    void commitDamage();
+    // Strongest yielding terrain contact since the last call.
+    std::optional<StaticImpact> takeImpact() { return std::exchange(impact_, std::nullopt); }
+    void animate();
+    void updateDebris(float seconds);
+    void updateVoxelDebris(float seconds) { voxelDebris_.step(seconds,terrain_); }
+    const AircraftStructure& structure() const { return structure_; }
+    std::size_t debrisCount() const { return debris_.size(); }
+    std::size_t voxelDebrisCount() const { return voxelDebris_.system()->particles().size(); }
+    bool crushing() const { return crushing_; }
+    entt::entity entity() const { return entity_; }
+    Aircraft& state() { return entities_.get<Aircraft>(entity_); }
+    const Aircraft& state() const { return entities_.get<Aircraft>(entity_); }
+    const Transform& transform() const { return entities_.get<Transform>(entity_); }
+    const std::array<entt::entity, 2>& wings() const { return wings_; }
+
+private:
+    std::array<glm::quat,7> rotations() const;
+    void setCrushing(bool crushing);
+    void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
+    void syncCollider();
+    void spawnFragments(std::vector<AircraftFragment>& fragments, const BodyState& body);
+    void obliterate(const BodyState& body, std::vector<AircraftFragment> fragments);
+    entt::registry& entities_;
+    PhysicsWorld& physics_;
+    const Terrain& terrain_;
+    entt::entity entity_ = entt::null;
+    std::array<entt::entity, 2> wings_;
+    std::array<entt::entity, 4> surfaces_;
+    AircraftStructure structure_;
+    AircraftCrush crush_;
+    std::array<std::shared_ptr<const Mesh>,7> originalMeshes_;
+    std::array<std::size_t,7> meshedCounts_{};
+    struct Debris { entt::entity entity; float remaining; };
+    std::vector<Debris> debris_;
+    AircraftDebris voxelDebris_;
+    std::optional<StaticImpact> impact_;
+    bool crushing_ = false;
+    bool structureDirty_ = false;
+    bool colliderDirty_ = false;
+};

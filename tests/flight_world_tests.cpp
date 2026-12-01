@@ -1,0 +1,411 @@
+#include <cstdlib>
+#include <algorithm>
+#include <chrono>
+#include <exception>
+#include <iostream>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+
+#include "platform/window.h"
+#include "rendering/renderer.h"
+#include "rendering/mesh.h"
+#include "rendering/render_system.h"
+#include "scene/environment.h"
+#include "flight/flight_world.h"
+#include "flight/flight_camera.h"
+#include "flight/flight_controls.h"
+#include "scenes/flight_scene.h"
+#include "scene/scene_manager.h"
+#include "ui/ui_canvas.h"
+
+namespace
+{
+    void require(bool value, const char* message)
+    {
+        if (!value) throw std::runtime_error(message);
+    }
+
+    void exerciseLookAround(Window& window, Renderer& renderer)
+    {
+        FlightScene scene;
+        SceneManager scenes;
+        entt::entity player = entt::null;
+        float nearest = 10000;
+        for (const auto entity : scene.registry().view<Aircraft, Transform>())
+        {
+            const float range = glm::distance(scene.camera().position(), scene.registry().get<Transform>(entity).position);
+            if (range < nearest) { nearest = range; player = entity; }
+        }
+        const auto originalAim = scene.registry().get<Aircraft>(player).aim;
+        const auto originalEye = scene.camera().position();
+        const auto handle = glfwGetCurrentContext();
+        const auto key = glfwSetKeyCallback(handle, nullptr);
+        const auto cursor = glfwSetCursorPosCallback(handle, nullptr);
+        require(key && cursor, "Window is missing keyboard or mouse callbacks");
+        glfwSetKeyCallback(handle, key);
+        glfwSetCursorPosCallback(handle, cursor);
+        auto position = window.input().cursorPosition();
+        const auto frame = [&] {
+            window.pollEvents();
+            scene.update({window.input(),0,0,true,960,540,scenes});
+        };
+        const auto normalProjection = scene.camera().projection(960.0f/540);
+        for (const float zoom : {1.5f,2.5f,1.0f})
+        {
+            key(handle, GLFW_KEY_V, 0, GLFW_PRESS, 0);
+            frame();
+            require(std::abs(scene.camera().projection(960.0f/540)[1][1]/normalProjection[1][1]-zoom) < 0.0001f,
+                    "V did not cycle through camera zoom levels");
+            require(scene.registry().get<Aircraft>(player).aim == originalAim && scene.camera().position() == originalEye,
+                    "V zoom changed the steering target or detached the camera");
+            key(handle, GLFW_KEY_V, 0, GLFW_RELEASE, 0);
+            frame();
+        }
+        key(handle, GLFW_KEY_V, 0, GLFW_PRESS, 0);
+        frame();
+        key(handle, GLFW_KEY_V, 0, GLFW_RELEASE, 0);
+        key(handle, GLFW_KEY_Z, 0, GLFW_PRESS, 0);
+        frame();
+        require(std::abs(scene.camera().projection(960.0f/540)[1][1]/normalProjection[1][1]-4.0f) < 0.0001f,
+                "Holding Z did not enable aiming zoom");
+        require(scene.registry().get<Aircraft>(player).aim == originalAim && scene.camera().position() == originalEye,
+                "Aiming zoom moved the flight target or camera position");
+        renderer.renderScene(scene,960,540);
+        glFinish();
+        require(glGetError() == GL_NO_ERROR, "Aiming zoom rendering produced an OpenGL error");
+        key(handle, GLFW_KEY_Z, 0, GLFW_RELEASE, 0);
+        frame();
+        require(std::abs(scene.camera().projection(960.0f/540)[1][1]/normalProjection[1][1]-1.5f) < 0.0001f,
+                "Releasing Z did not restore the previous V zoom");
+        for (int i=0; i<2; ++i)
+        {
+            key(handle, GLFW_KEY_V, 0, GLFW_PRESS, 0);
+            frame();
+            key(handle, GLFW_KEY_V, 0, GLFW_RELEASE, 0);
+            frame();
+        }
+        key(handle, GLFW_KEY_C, 0, GLFW_PRESS, 0);
+        position += glm::dvec2{600,-150};
+        cursor(handle, position.x, position.y);
+        frame();
+        require(glm::distance(scene.camera().position(), originalEye) > 25, "Holding C did not move the camera around the airplane");
+        require(scene.registry().get<Aircraft>(player).aim == originalAim, "C free look moved the flight-path target");
+        renderer.renderScene(scene,960,540);
+        glFinish();
+        require(glGetError() == GL_NO_ERROR, "Free-look scene rendering produced an OpenGL error");
+
+        key(handle, GLFW_KEY_C, 0, GLFW_RELEASE, 0);
+        position += glm::dvec2{100,50};
+        cursor(handle, position.x, position.y);
+        frame();
+        require(scene.registry().get<Aircraft>(player).aim == originalAim, "Mouse motion on C release leaked into the flight target");
+        position += glm::dvec2{25,0};
+        cursor(handle, position.x, position.y);
+        frame();
+        const auto aim = scene.registry().get<Aircraft>(player).aim;
+        require(glm::distance(aim, originalAim) > 0.001f, "Mouse steering did not resume after releasing C");
+        const auto right = scene.registry().get<Transform>(player).rotation * glm::vec3{1,0,0};
+        require(glm::dot(aim - originalAim, right) > 0, "Camera return redirected mouse steering away from the chase frame");
+        std::cout << "C free look preserves aim, ignores release-frame motion, renders, and resumes normal steering\n";
+    }
+
+    void exerciseAutonomousAircraft(Window& window, Renderer& renderer, const char* capturePath)
+    {
+        FlightScene scene;
+        SceneManager scenes;
+        auto aircraft = scene.registry().view<Aircraft, Transform>();
+        require(aircraft.size_hint() == 2, "Flight scene did not spawn a player and an AI airplane");
+        entt::entity ai = entt::null;
+        float farthest = 0;
+        for (const auto entity : aircraft)
+        {
+            const float distance = glm::distance(scene.camera().position(), aircraft.get<Transform>(entity).position);
+            if (distance > farthest) { farthest = distance; ai = entity; }
+        }
+        require(ai != entt::null && farthest > 1000, "AI airplane did not spawn ahead of the player");
+        const auto initial = scene.registry().get<Transform>(ai).position;
+        const RenderView view{960,540,scene.camera().projection(960.0f/540),scene.camera().view(),scene.camera().position()};
+        UiCanvas marker;
+        scene.uiLayers().back()(marker, view);
+        require(!marker.vertices().empty(), "AI marker is not visible from the initial chase camera");
+        entt::entity player = entt::null;
+        for (const auto entity : aircraft) if (entity != ai) player = entity;
+        const auto aim = glm::normalize(initial - scene.camera().position());
+        scene.registry().get<Aircraft>(player).aim = aim;
+        const auto clickMiddle = [&] {
+            const auto handle = glfwGetCurrentContext();
+            const auto callback = glfwSetMouseButtonCallback(handle, nullptr);
+            require(callback != nullptr, "Window did not install its mouse input callback");
+            glfwSetMouseButtonCallback(handle, callback);
+            callback(handle, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, 0);
+            window.pollEvents();
+            scene.update({window.input(),0,0,true,960,540,scenes});
+            callback(handle, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_RELEASE, 0);
+            window.pollEvents();
+        };
+        const auto redTargetUi = [&] {
+            UiCanvas canvas;
+            scene.uiLayers().back()(canvas, view);
+            return std::any_of(canvas.vertices().begin(), canvas.vertices().end(), [](const UiVertex& vertex) {
+                return vertex.color.r > 0.9f && vertex.color.g < 0.3f;
+            });
+        };
+        clickMiddle();
+        require(redTargetUi(), "Middle mouse designation did not lock the AI and turn its UI red");
+        require(glm::length(scene.registry().get<Aircraft>(player).aim - aim) < 0.0001f,
+                "Target lock changed the player's steering aim");
+        renderer.renderScene(scene, 960, 540);
+        glFinish();
+        require(glGetError() == GL_NO_ERROR, "AI scene or marker rendering produced an OpenGL error");
+        if (capturePath)
+        {
+            std::vector<unsigned char> pixels(960*540*3);
+            glPixelStorei(GL_PACK_ALIGNMENT,1);
+            glReadPixels(0,0,960,540,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+            std::ofstream output(std::string(capturePath)+".ai.ppm", std::ios::binary);
+            output << "P6\n960 540\n255\n";
+            for (int y=539; y>=0; --y) output.write(reinterpret_cast<const char*>(pixels.data()+y*960*3),960*3);
+        }
+        clickMiddle();
+        require(!redTargetUi(), "Second middle click on the target did not release the lock");
+        clickMiddle();
+        for (int frame = 0; frame < 20 * 60; ++frame)
+            scene.update({window.input(),1.0f/60,frame/60.0f,false,960,540,scenes});
+        const auto& state = scene.registry().get<Aircraft>(ai);
+        const auto position = scene.registry().get<Transform>(ai).position;
+        require(!state.crashed && !state.obliterated && state.currentMass > Aircraft::mass - 0.1f,
+                "AI airplane took damage during autonomous flight in the real scene");
+        require(glm::distance(initial, position) > 500, "AI airplane did not patrol in the flight scene");
+        require(!state.keyboardSteering && state.manualRoll == 0 && state.manualPitch == 0,
+                "AI airplane received player controls");
+        std::cout << "AI airplane spawned in view, rendered, accepted MMB lock/release, and patrolled independently for 20 seconds\n";
+    }
+
+    void exerciseFatalDive(Renderer& renderer, const char* capturePath)
+    {
+        entt::registry entities;
+        FlightWorld world(entities);
+        auto& aircraft=world.aircraft();
+        double worstUpdate=0;
+        double worstImpact=0;
+        for (const float speed : {90.0f,160.0f,240.0f})
+        {
+            aircraft.reset();
+            std::size_t total=0;
+            for (std::size_t i=0; i<7; ++i) total+=aircraft.structure().part(i).count();
+            const glm::vec3 position{128,world.terrain().heightAt(128,128)+45,128};
+            const auto rotation=glm::angleAxis(glm::radians(-90.0f),glm::vec3{1,0,0});
+            aircraft.state().throttle=aircraft.state().enginePower=0;
+            world.physics().resetBody(aircraft.entity(),{position,rotation},{0,-speed,0},glm::vec3{0});
+            for (int step=0; step<240 && !aircraft.state().obliterated; ++step)
+            {
+                const auto start=std::chrono::steady_clock::now();
+                world.update(1.0f/60);
+                const double elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                worstUpdate=std::max(worstUpdate,elapsed);
+                if (aircraft.state().obliterated) worstImpact=std::max(worstImpact,elapsed);
+            }
+            // The airframe is crushed progressively; torn-off wings and tail may leave as rigid wreckage.
+            require(aircraft.state().crashed && aircraft.state().obliterated,"High-speed nose-first dive failed to destroy the airplane");
+            require(aircraft.voxelDebrisCount()>total/2 && aircraft.voxelDebrisCount()<=total,"High-speed dive did not crush most of the aircraft into debris");
+            require(world.physics().dynamicBodyPositions().size()==1+aircraft.debrisCount(),"Fatal dive left an aircraft collider");
+            for (std::size_t i=0; i<7; ++i) require(aircraft.structure().part(i).count()==0,"Fatal dive left an intact aircraft part");
+            RenderQueue remaining;
+            collectRenderItems(entities,remaining);
+            require(remaining.size()==1+aircraft.debrisCount(),"Fatal dive retained visible aircraft geometry");
+            const auto impact=world.crashPoint();
+            const auto coord=Terrain::chunkAt(impact.x,impact.z);
+            const auto revision=world.terrain().chunkRevision(coord);
+            // Continue running after impact; the old tests stopped at the first cut,
+            // hiding repeated crater rebuilds and catch-up stalls in the wreck.
+            for (int step=0; step<120; ++step)
+            {
+                const auto start=std::chrono::steady_clock::now();
+                world.update(1.0f/60);
+                worstUpdate=std::max(worstUpdate,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+            }
+            require(world.terrain().chunkRevision(coord)==revision,"Obliterated airplane kept carving terrain");
+            require(world.physics().dynamicBodyPositions().size()==1+aircraft.debrisCount(),"Fatal voxel debris entered rigid-body terrain streaming");
+            SceneEnvironment environment;
+            environment.sky.color={0.25f,0.4f,0.55f};
+            const auto eye=impact+glm::vec3{30,28,42};
+            PerspectiveCamera camera(glm::radians(64.0f),0.1f,300);
+            camera.lookAt(eye,impact+glm::vec3{0,8,0});
+            const RenderView view{960,540,camera.projection(960.0f/540),camera.view(),eye};
+            renderer.renderScene(remaining,{},environment,view);
+            renderer.renderParticles(entities,view);
+            glFinish();
+            require(glGetError()==GL_NO_ERROR,"Instanced voxel debris rendering produced an OpenGL error");
+            if (capturePath && speed==160)
+            {
+                std::vector<unsigned char> pixels(960*540*3);
+                glPixelStorei(GL_PACK_ALIGNMENT,1);
+                glReadPixels(0,0,960,540,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+                std::ofstream output(std::string(capturePath)+".fatal.ppm",std::ios::binary);
+                output<<"P6\n960 540\n255\n";
+                for (int y=539; y>=0; --y) output.write(reinterpret_cast<const char*>(pixels.data()+y*960*3),960*3);
+            }
+        }
+        // A multi-second wall-clock stall must return within the fixed-step budget.
+        world.update(3);
+        aircraft.reset();
+        require(!aircraft.state().crashed && !aircraft.state().obliterated && aircraft.voxelDebrisCount()==0 &&
+                world.physics().dynamicBodyPositions().size()==2,"Restart failed after fatal destruction");
+        world.update(1.0f/60);
+        // Destroying the core breaks the aircraft apart into rigid pieces instead of a cloud of voxels.
+        const auto body=world.physics().bodyState(aircraft.entity());
+        aircraft.crash({body.transform.position,{0,1,0},60,{0,-60,0}});
+        require(aircraft.state().crashed && aircraft.state().obliterated && aircraft.debrisCount()>=2 &&
+                world.physics().dynamicBodyPositions().size()==1+aircraft.debrisCount(),
+                "Destroying the core did not break the aircraft into rigid wreckage");
+        const auto count=aircraft.voxelDebrisCount();
+        aircraft.crash({body.transform.position,{0,1,0},240,{0,-240,0}});
+        require(aircraft.voxelDebrisCount()==count,"Hits on a destroyed aircraft duplicated debris");
+        world.update(1.0f/60);
+        aircraft.reset();
+        std::cout<<"90/160/240 m/s fatal dives: worst impact "<<worstImpact<<" ms; worst update including collider streaming "<<worstUpdate<<" ms\n";
+    }
+
+    void exerciseFlight(Window& window, Renderer& renderer, const char* capturePath)
+    {
+        entt::registry entities;
+        FlightWorld world(entities);
+        PerspectiveCamera sceneCamera(glm::radians(64.0f), 1.0f, 1850.0f);
+        FlightCamera camera(world.terrain(), sceneCamera);
+        auto& aircraft = world.aircraft();
+        camera.resetChase(aircraft.state().aim);
+        camera.updateChase(aircraft.transform(), aircraft.state(), world.crashPoint(), 0);
+        RenderQueue parts;
+        collectRenderItems(entities, parts);
+        require(parts.size() == 8, "Aircraft parts and cube are not ordinary mesh-renderer entities");
+        std::map<std::uint64_t, glm::mat4> initialModels;
+        for (const auto& part : parts) initialModels.emplace(part.mesh.id(), part.model);
+        aircraft.state().surfaces = {0.1f,0.2f,0.05f};
+        aircraft.animate();
+        parts.clear();
+        collectRenderItems(entities, parts);
+        int animated = 0;
+        for (const auto& part : parts) if (initialModels.at(part.mesh.id()) != part.model) ++animated;
+        require(animated == 4, "Control surface animation did not update four entity transforms");
+
+        FlightControls controls;
+        aircraft.state().keyboardSteering = true;
+        controls.update(aircraft.state(), aircraft.transform().rotation, camera.camera(), window.input(),
+                        1.0f/60, glm::vec2{0}, 320,240);
+        const auto nose = aircraft.transform().rotation * glm::vec3{0,0,-1};
+        require(!aircraft.state().keyboardSteering && glm::length(aircraft.state().aim - nose) < 0.0001f,
+                "Releasing keyboard steering lost the airplane nose direction");
+
+        SceneEnvironment environment;
+        environment.ambientLight = glm::vec3{0.48f};
+        environment.sky.color = {0.62f,0.76f,0.87f};
+        SceneLighting lights;
+        lights.directional.direction = glm::normalize(glm::vec3{0.72f,-0.55f,0.42f});
+        lights.directional.color = glm::vec3{0.52f};
+        lights.directional.shadowExtent = 480;
+        lights.directional.shadows = {256,850,64,1.5f,2};
+        RenderQueue queue;
+        const auto draw = [&](bool wireframe) {
+            const auto& eye = camera.camera().position();
+            world.streamTerrain(eye);
+            lights.directional.shadowCenter = {eye.x,world.terrain().heightAt(eye.x,eye.z)+100,eye.z};
+            queue.clear();
+            world.submitTerrain(queue,wireframe);
+            collectRenderItems(entities,queue);
+            const auto projection = camera.camera().projection(320.0f/240);
+            renderer.renderScene(queue,lights,environment,{320,240,projection,camera.camera().view(),eye});
+            renderer.renderParticles(entities,{320,240,projection,camera.camera().view(),eye});
+            glFinish();
+            require(glGetError() == GL_NO_ERROR,"Flight mesh/material/effects rendering produced an OpenGL error");
+        };
+        draw(false);
+        // A local wingtip cut must remain flyable, render its new silhouette, and reset cleanly.
+        const auto body=world.physics().bodyState(aircraft.entity());
+        const auto tip=body.transform.position+body.transform.rotation*glm::vec3{4.2f,-0.12f,-0.2f};
+        aircraft.crash({tip,{0,1,0},18,{0,-18,0}});
+        require(!aircraft.state().crashed && aircraft.state().integrity.wingFraction(1)<0.999f,
+                "Wingtip damage did not preserve partial flight");
+        require(aircraft.state().integrity.wingFraction(0)>0.999f,"Wingtip damage removed the opposite wing");
+        camera.updateChase(aircraft.transform(),aircraft.state(),world.crashPoint(),0);
+        draw(false);
+        // Sever a spar and render the independent voxel fragment.
+        const auto spar=body.transform.position+body.transform.rotation*glm::vec3{1.5f,-0.12f,-0.1f};
+        aircraft.crash({spar,{0,1,0},48,{0,-48,0}});
+        require(aircraft.debrisCount()>0,"Severed wing produced no rigid debris");
+        draw(true);
+        if (capturePath)
+        {
+            RenderQueue closeup;
+            collectRenderItems(entities,closeup);
+            const auto center=aircraft.transform().position;
+            const auto eye=center+aircraft.transform().rotation*glm::vec3{8,5,8};
+            sceneCamera.lookAt(eye,center);
+            const auto projection=sceneCamera.projection(960.0f/540);
+            renderer.renderScene(closeup,lights,environment,{960,540,projection,sceneCamera.view(),eye});
+            glFinish();
+            std::vector<unsigned char> pixels(960*540*3);
+            glPixelStorei(GL_PACK_ALIGNMENT,1);
+            glReadPixels(0,0,960,540,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+            std::ofstream output(capturePath,std::ios::binary);
+            output<<"P6\n960 540\n255\n";
+            for (int y=539; y>=0; --y) output.write(reinterpret_cast<const char*>(pixels.data()+y*960*3),960*3);
+            require(output.good(),"Could not save aircraft damage preview");
+        }
+        aircraft.updateDebris(17);
+        require(aircraft.debrisCount()==0 && world.physics().dynamicBodyPositions().size()==2,"Expired debris retained physics bodies");
+        aircraft.reset();
+        const Terrain baseline(42617u);
+        const glm::vec3 position{66,world.terrain().heightAt(66,66)+25,66};
+        aircraft.state().throttle = 0;
+        world.physics().resetBody(aircraft.entity(), {position}, {0,-70,0}, glm::vec3{0});
+        for (int step=0; step<240 && aircraft.state().currentMass>Aircraft::mass-0.1f; ++step) world.update(1.0f/120);
+        require(aircraft.state().currentMass<Aircraft::mass-0.1f,"Terrain impact did not remove aircraft voxels");
+        require(aircraft.debrisCount()<=48,"Crash exceeded the debris body budget");
+        for (const auto wing : aircraft.wings())
+        {
+            require(entities.get<Parent>(wing).entity==aircraft.entity(),"Retained wing volume lost its parent");
+            require(entities.all_of<MeshRenderer>(wing),"Crash removed the wing's mesh renderer");
+        }
+        const auto point = world.crashPoint();
+        require(world.terrain().heightAt(point.x,point.z) < baseline.heightAt(point.x,point.z)-0.5f,
+                "Crash did not carve the terrain");
+        camera.updateChase(aircraft.transform(),aircraft.state(),point,1.0f/60);
+        draw(true);
+        parts.clear();
+        collectRenderItems(entities,parts);
+        require(parts.size()<=8+aircraft.debrisCount(),"Crash duplicated mesh parts");
+        aircraft.reset();
+        require(!aircraft.state().crashed && world.physics().dynamicBodyPositions().size() == 2,
+                "Reset did not restore the complete airplane rigid body");
+        for (const auto wing : aircraft.wings())
+            require(entities.get<Parent>(wing).entity == aircraft.entity(),"Reset did not restore wing parenting");
+        require(aircraft.state().integrity.wingFraction(0)>0.999f && aircraft.state().integrity.wingFraction(1)>0.999f,
+                "Reset did not restore wing lift");
+        camera.resetChase(aircraft.state().aim);
+        camera.updateChase(aircraft.transform(),aircraft.state(),point,0);
+        draw(false);
+    }
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        require(glfwInit(),"Flight world tests require a display");
+        glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
+        Window window(960,540,"Flight world tests");
+        Renderer renderer;
+        exerciseLookAround(window,renderer);
+        exerciseFlight(window,renderer,argc>1 ? argv[1] : nullptr);
+        exerciseFatalDive(renderer,argc>1 ? argv[1] : nullptr);
+        exerciseAutonomousAircraft(window,renderer,argc>1 ? argv[1] : nullptr);
+        std::cout << "Aircraft hierarchy, animation, controls, terrain crash, particles, shadows, and reset passed\n";
+        return EXIT_SUCCESS;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}
