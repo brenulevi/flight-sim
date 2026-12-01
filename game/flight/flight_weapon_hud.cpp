@@ -1,7 +1,6 @@
 #include "flight_weapon_hud.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
@@ -44,38 +43,29 @@ void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const Flig
     const auto& weapon = weapons.definition();
     const auto origin = Ballistics::muzzlePosition(shooter);
     const auto inherited = Ballistics::muzzleVelocity(shooter);
-    const auto nose = shooter.transform.rotation*glm::vec3{0,0,-1};
-    const auto velocity = inherited+nose*weapon.muzzleSpeed;
     const auto solution = target ? Ballistics::intercept(origin,inherited,target->transform.position,target->linearVelocity,weapon)
                                  : std::nullopt;
-    float seconds = solution ? solution->seconds : 600.0f/std::max(glm::length(velocity),1.0f);
-    bool ground = false;
-    auto shotPoint = Ballistics::position(origin,velocity,seconds);
-    // Predict terrain against live edited voxels, even beyond loaded collider chunks.
-    // A lock uses its intercept time as the prediction horizon.
-    const float horizon = solution ? seconds : weapon.lifetime;
-    auto start = origin;
-    for (float time = 0; time < horizon; time += 1.0f/30)
+    if (weapons.hitFeedback() > 0)
     {
-        const float endTime = std::min(time+1.0f/30,horizon);
-        const auto end = Ballistics::position(origin,velocity,endTime);
-        if (const auto hit = terrain.trace(start,end))
+        const auto nose = shooter.transform.rotation*glm::vec3{0,0,-1};
+        const auto velocity = inherited+nose*weapon.muzzleSpeed;
+        const float seconds = solution ? solution->seconds : 600.0f/std::max(glm::length(velocity),1.0f);
+        auto shotPoint = Ballistics::position(origin,velocity,seconds);
+        // Place hit feedback at the shot projection, clipped to the live terrain.
+        const float horizon = solution ? seconds : weapon.lifetime;
+        auto start = origin;
+        for (float time = 0; time < horizon; time += 1.0f/30)
         {
-            shotPoint = glm::mix(start,end,hit->fraction);
-            ground = true;
-            break;
+            const float endTime = std::min(time+1.0f/30,horizon);
+            const auto end = Ballistics::position(origin,velocity,endTime);
+            if (const auto hit = terrain.trace(start,end))
+            {
+                shotPoint = glm::mix(start,end,hit->fraction);
+                break;
+            }
+            start = end;
         }
-        start = end;
-    }
-    if (const auto point = project(view,size,shotPoint))
-    {
-        const std::array diamond{*point+glm::vec2{0,-5},*point+glm::vec2{5,0},
-                                 *point+glm::vec2{0,5},*point+glm::vec2{-5,0}};
-        canvas.outline(diamond,3.4f,shadow); canvas.outline(diamond,1.3f,white);
-        char label[48];
-        std::snprintf(label,sizeof(label),"%s %.0f M",ground ? "IMPACT" : "SHOT",glm::distance(origin,shotPoint));
-        text(canvas,*point+glm::vec2{10,12},label,white);
-        if (weapons.hitFeedback() > 0)
+        if (const auto point = project(view,size,shotPoint))
             for (float x : {-1.0f,1.0f}) for (float y : {-1.0f,1.0f})
                 line(canvas,*point+glm::vec2{x*8,y*8},*point+glm::vec2{x*13,y*13},amber);
     }

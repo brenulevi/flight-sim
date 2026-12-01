@@ -7,6 +7,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "frame_trace.h"
 #include "physics/physics_world.h"
 
 TerrainCollision::TerrainCollision(entt::registry& entities, PhysicsWorld& physics, const Terrain& terrain)
@@ -48,6 +49,7 @@ entt::entity TerrainCollision::createCollider(const TerrainChunk& chunk)
 
 void TerrainCollision::update()
 {
+    FrameTrace::Scope timing(FrameTrace::ColliderStreaming);
     constexpr float margin = Terrain::chunkSize / 4.0f;
     std::vector<ChunkCoord> needed;
     for (const auto& position : physics_.dynamicBodyPositions())
@@ -95,6 +97,7 @@ void TerrainCollision::update()
 
 void TerrainCollision::refresh(std::span<const ChunkCoord> affected, bool immediate)
 {
+    FrameTrace::Scope timing(FrameTrace::ColliderStreaming);
     for (const auto coord : affected)
     {
         if (auto entry = colliders_.find(coord); entry != colliders_.end())

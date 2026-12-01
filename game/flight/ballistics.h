@@ -7,13 +7,13 @@
 struct WeaponDefinition
 {
     std::string_view name = "7.7 MM";
-    float muzzleSpeed = 760;       // m/s relative to the muzzle
-    float projectileMass = 0.010f; // kg
-    float roundsPerSecond = 15;
+    float muzzleSpeed = 1260;       // m/s relative to the muzzle
+    float projectileMass = 0.500f; // kg
+    float roundsPerSecond = 35;
     float lifetime = 4;
     float aircraftCutRadius = 0.18f;
     float terrainCutRadius = 0.46f; // Terrain's smallest cells are 50 cm.
-    int ammunition = 600;
+    int ammunition = 1200;
 };
 
 namespace Ballistics

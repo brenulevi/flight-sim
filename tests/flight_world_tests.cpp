@@ -358,12 +358,11 @@ namespace
         const auto key = glfwSetKeyCallback(handle, nullptr);
         require(key != nullptr, "Window is missing its keyboard callback");
         glfwSetKeyCallback(handle, key);
+        auto rotation = aircraft.transform().rotation;
         const auto updateControls = [&](glm::vec2 mouse = {}) {
             window.pollEvents();
-            controls.update(aircraft.state(), camera.steeringCamera(), window.input(), 1.0f/60, mouse, 320, 240);
+            controls.update(aircraft.state(), rotation, camera.steeringCamera(), window.input(), 1.0f/60, mouse, 320, 240);
         };
-        const auto rotation = aircraft.transform().rotation;
-        const auto nose = rotation * glm::vec3{0,0,-1};
         auto& state = aircraft.state();
         const auto originalAim = state.aim;
         key(handle, GLFW_KEY_D, 0, GLFW_PRESS, 0);
@@ -372,22 +371,49 @@ namespace
                 state.steeringDirection(rotation) == state.aim,
                 "Manual roll interrupted cursor steering");
 
-        for (const int overrideKey : {GLFW_KEY_S, GLFW_KEY_Q})
+        for (const int pitchKey : {GLFW_KEY_W, GLFW_KEY_S})
         {
-            const auto aimBeforeOverride = state.aim;
-            key(handle, overrideKey, 0, GLFW_PRESS, 0);
+            key(handle, pitchKey, 0, GLFW_PRESS, 0);
             updateControls({20, 0});
-            require(state.keyboardSteering && state.steeringDirection(rotation) == nose && state.aim != aimBeforeOverride,
-                    "Pitch or rudder did not override steering while keeping the cursor movable");
-            const auto queuedAim = state.aim;
-            key(handle, GLFW_KEY_C, 0, GLFW_PRESS, 0);
-            key(handle, overrideKey, 0, GLFW_RELEASE, 0);
-            updateControls({25, 0});
-            require(!state.keyboardSteering && state.manualRoll == 1.0f && state.steeringDirection(rotation) == queuedAim,
-                    "Releasing an override during free look did not restore the stored cursor target");
-            key(handle, GLFW_KEY_C, 0, GLFW_RELEASE, 0);
+            const float pitch = pitchKey == GLFW_KEY_W ? -1.0f : 1.0f;
+            require(state.pitchAimLocked && state.keyboardSteering && state.manualPitch == pitch &&
+                    state.aim == rotation * glm::vec3{0,0,-1}, "Manual pitch did not lock the cursor target to the nose");
+
+            rotation *= glm::angleAxis(0.15f * pitch, glm::vec3{1,0,0});
+            const auto nose = rotation * glm::vec3{0,0,-1};
+            const auto& view = camera.camera();
+            const auto projection = view.projection(4.0f/3.0f) * view.view();
+            UiCanvas lockedHud, noseHud;
+            const FlightHud hud;
+            hud.build(lockedHud, projection, 320, 240, state, rotation, 380);
+            auto noseState = state;
+            noseState.pitchAimLocked = false;
+            noseState.aim = nose;
+            hud.build(noseHud, projection, 320, 240, noseState, rotation, 380);
+            require(std::ranges::equal(lockedHud.vertices(), noseHud.vertices(), [](const UiVertex& a, const UiVertex& b) {
+                return a.position == b.position && a.color == b.color;
+            }), "Locked HUD ring did not track the latest aircraft orientation");
+
+            key(handle, pitchKey, 0, GLFW_RELEASE, 0);
             updateControls();
+            require(!state.pitchAimLocked && !state.keyboardSteering && state.aim == nose,
+                    "Releasing manual pitch did not resume steering from the nose");
+            updateControls({25, 0});
+            require(state.aim != nose, "Mouse steering did not resume after releasing manual pitch");
         }
+
+        key(handle, GLFW_KEY_Q, 0, GLFW_PRESS, 0);
+        const auto aimBeforeRudder = state.aim;
+        updateControls({20, 0});
+        require(state.keyboardSteering && !state.pitchAimLocked && state.aim != aimBeforeRudder,
+                "Rudder did not override steering while keeping the cursor movable");
+        const auto queuedAim = state.aim;
+        key(handle, GLFW_KEY_C, 0, GLFW_PRESS, 0);
+        key(handle, GLFW_KEY_Q, 0, GLFW_RELEASE, 0);
+        updateControls({25, 0});
+        require(!state.keyboardSteering && state.manualRoll == 1.0f && state.aim == queuedAim,
+                "Releasing rudder during free look did not restore the stored cursor target");
+        key(handle, GLFW_KEY_C, 0, GLFW_RELEASE, 0);
         key(handle, GLFW_KEY_D, 0, GLFW_RELEASE, 0);
         updateControls();
         state.aim = originalAim;

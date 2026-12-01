@@ -14,6 +14,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include "physics_world.h"
+#include "frame_trace.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -543,6 +544,7 @@ void PhysicsWorld::applyForceAndTorque(entt::entity entity, const glm::vec3& for
 bool PhysicsWorld::update(float deltaSeconds, const std::function<void(float)>& beforeStep,
                           const std::function<void()>& afterStep)
 {
+    FrameTrace::Scope timing(FrameTrace::Physics);
     // Drop excess wall time after a stall instead of spending subsequent frames
     // trying to catch up with more expensive collision/destruction work.
     impl_->accumulatedTime = std::min(impl_->accumulatedTime + std::max(0.0f, deltaSeconds),
@@ -561,10 +563,13 @@ bool PhysicsWorld::update(float deltaSeconds, const std::function<void(float)>& 
             beforeStep(physicsStep);
         }
         impl_->dynamicImpacts.clear();
-        const auto errors = impl_->system.Update(physicsStep, 1, &impl_->allocator, &impl_->jobs);
-        if (errors != JPH::EPhysicsUpdateError::None)
         {
-            throw std::runtime_error("Jolt exceeded the physics update capacity");
+            FrameTrace::Scope solverTiming(FrameTrace::PhysicsSolver);
+            const auto errors = impl_->system.Update(physicsStep, 1, &impl_->allocator, &impl_->jobs);
+            if (errors != JPH::EPhysicsUpdateError::None)
+            {
+                throw std::runtime_error("Jolt exceeded the physics update capacity");
+            }
         }
         if (afterStep)
         {

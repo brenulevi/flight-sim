@@ -5,6 +5,7 @@
 #include <optional>
 #include "airplane_mesh.h"
 #include "flight_math.h"
+#include "frame_trace.h"
 #include "terrain/terrain.h"
 #include "terrain/terrain_collision.h"
 
@@ -280,6 +281,7 @@ std::vector<AircraftVoxel> AircraftInstance::cutVoxels(glm::vec3 localPoint, flo
 void AircraftInstance::beforeStep(float seconds, const TerrainCollision* collision)
 {
     if (state().obliterated) return;
+    FrameTrace::Scope timing(FrameTrace::AircraftCrush);
     const auto body=physics_.bodyState(entity_);
     constexpr glm::vec3 reach{12.0f};
     const bool stale=collision && collision->stale(body.transform.position-reach,body.transform.position+reach);
@@ -295,6 +297,7 @@ void AircraftInstance::beforeStep(float seconds, const TerrainCollision* collisi
 void AircraftInstance::afterStep()
 {
     if (state().obliterated || !crushing_) return;
+    FrameTrace::Scope timing(FrameTrace::AircraftCrush);
     const auto body=physics_.bodyState(entity_);
     const auto crushed=crush_.crushed(body);
     if (!crushed.empty()) removeVoxels(crushed,body);
@@ -335,6 +338,7 @@ void AircraftInstance::syncCollider()
 void AircraftInstance::commitDamage()
 {
     if (state().obliterated || !structureDirty_) return;
+    FrameTrace::Scope timing(FrameTrace::Damage);
     structureDirty_=false;
     ++damageRevision_;
     damageMask_.clear();

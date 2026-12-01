@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/vec2.hpp>
+#include <glm/fwd.hpp>
 
 class Input;
 class PerspectiveCamera;
@@ -9,6 +10,6 @@ struct Aircraft;
 class FlightControls
 {
 public:
-    void update(Aircraft& aircraft, const PerspectiveCamera& camera, const Input& input,
+    void update(Aircraft& aircraft, const glm::quat& orientation, const PerspectiveCamera& camera, const Input& input,
                 float deltaSeconds, const glm::vec2& mouse, int width, int height) const;
 };

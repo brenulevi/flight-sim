@@ -3,6 +3,7 @@ add_subdirectory(audio)
 
 add_library(engine STATIC
     application.cpp
+    frame_trace.cpp
     scene/environment.cpp
     scene/scene.cpp
     scene/scene_manager.cpp
@@ -43,6 +44,12 @@ target_link_libraries(engine
     PUBLIC glfw glad glm::glm EnTT::EnTT
     PRIVATE Threads::Threads Jolt::Jolt
 )
+
+if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG)
+    mine_flight_optimize_debug_sources(
+        particles/particle_system.cpp
+        particles/particle_renderer.cpp)
+endif()
 
 # Games provide configureGame(); tools and tests can link engine with their own main.
 add_library(engine-entry STATIC entry_point.cpp)

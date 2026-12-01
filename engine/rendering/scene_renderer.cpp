@@ -2,6 +2,7 @@
 
 #include <glad/gl.h>
 
+#include "frame_trace.h"
 #include "render_system.h"
 #include "scene/scene.h"
 #include "ui/ui_renderer.h"
@@ -32,7 +33,12 @@ void Renderer::renderScene(Scene& scene, int width, int height)
     collectRenderItems(scene.registry(), sceneQueue_);
     for (const auto& source : scene.renderSources()) source(sceneQueue_);
     renderScene(sceneQueue_, collectSceneLighting(scene.registry()), scene.environment(), view);
-    renderParticles(scene.registry(),view);
+    {
+        FrameTrace::Scope timing(FrameTrace::ParticleSubmission);
+        FrameTrace::gpuMark(FrameTrace::ParticlesStart);
+        renderParticles(scene.registry(),view);
+        FrameTrace::gpuMark(FrameTrace::ParticlesEnd);
+    }
     for (const auto& pass : scene.effectPasses())
     {
         restoreWorldState();

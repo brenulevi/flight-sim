@@ -261,6 +261,7 @@ namespace
                 state.aim = glm::normalize(glm::vec3{nose.x, 0, nose.z});
                 state.manualPitch = state.manualRoll = state.manualYaw = 0;
                 state.keyboardSteering = false;
+                state.pitchAimLocked = false;
                 state.throttle = snapshot.throttle;
             }
             state.surfaces = snapshot.surfaces;

@@ -1,4 +1,5 @@
 #include "particle_system.h"
+#include "frame_trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,7 @@ void ParticleSystem::emit(std::span<const ParticleSpawn> particles)
 
 void ParticleSystem::update(float seconds, const HeightSampler& heightAt)
 {
+    FrameTrace::Scope timing(FrameTrace::ParticleSimulation);
     if (!std::isfinite(seconds) || seconds < 0) throw std::invalid_argument("Particle timestep must be nonnegative");
     for (auto& p : particles_)
     {

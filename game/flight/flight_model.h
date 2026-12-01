@@ -66,6 +66,7 @@ struct Aircraft
     float enginePower = 0.65f;
     float stallAimPitch = 0.0f;
     bool keyboardSteering = false;
+    bool pitchAimLocked = false;
     bool recovering = false;
     bool crashed = false;
     bool obliterated = false;

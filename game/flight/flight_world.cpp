@@ -5,6 +5,7 @@
 #include <vector>
 #include "flight_assets.h"
 #include "flight_math.h"
+#include "frame_trace.h"
 #include "rendering/material.h"
 
 namespace { constexpr float cubeHalfSize = 4.0f; }
@@ -130,6 +131,7 @@ void FlightWorld::emitImpactSound(FlightImpactKind kind, const StaticImpact& imp
 
 void FlightWorld::recordImpactEffect(FlightImpactKind kind, const StaticImpact& impact)
 {
+    FrameTrace::impact();
     emitImpactSound(kind, impact);
     if ((mode_ == FlightWorldMode::host || mode_ == FlightWorldMode::dedicated) && impactEffects_.size() < maxImpactEffects)
         impactEffects_.push_back({kind, impact});
@@ -137,6 +139,7 @@ void FlightWorld::recordImpactEffect(FlightImpactKind kind, const StaticImpact& 
 
 void FlightWorld::emitReplicaImpact(const FlightImpactEffect& effect)
 {
+    FrameTrace::impact();
     emitImpactSound(effect.kind, effect.impact);
     if (effect.kind == FlightImpactKind::crash) particles_.emit(effect.impact);
     else weapons_.emitImpact(effect.impact.point, effect.impact.normal, effect.kind == FlightImpactKind::metal);

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <span>
 
+#include "frame_trace.h"
 #include "rendering/vertex_buffer_layout.h"
 
 namespace
@@ -117,6 +118,7 @@ void TerrainStreamer::selectAndEvict()
 
 bool TerrainStreamer::update(ChunkCoord center)
 {
+    FrameTrace::Scope timing(FrameTrace::TerrainStreaming);
     ++frame_;
     const bool centerMoved = center_ != center;
     if (centerMoved)
@@ -163,6 +165,7 @@ bool TerrainStreamer::update(ChunkCoord center)
 
 void TerrainStreamer::refresh(std::span<const ChunkCoord> affected, bool immediate)
 {
+    FrameTrace::Scope timing(FrameTrace::TerrainStreaming);
     if (affected.empty() || !center_) return;
     for (auto& [tile, data] : loaded_)
     {

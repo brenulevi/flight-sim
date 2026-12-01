@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "terrain_lod.h"
+#include "frame_trace.h"
 #include "voxel/voxel_grid.h"
 
 #include <glm/common.hpp>
@@ -109,6 +110,7 @@ std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::
 
 std::vector<ChunkCoord> Terrain::carve(glm::vec3 center, glm::vec3 along, float radius, float stretch)
 {
+    FrameTrace::Scope timing(FrameTrace::Crater);
     const auto low=glm::ivec3{glm::floor((center-glm::vec3{radius*stretch})/destructionVoxelSize)};
     const auto high=glm::ivec3{glm::floor((center+glm::vec3{radius*stretch})/destructionVoxelSize)};
     std::vector<TerrainRemoval> removals;

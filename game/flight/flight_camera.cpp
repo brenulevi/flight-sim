@@ -54,6 +54,8 @@ void FlightCamera::toggle(Aircraft& aircraft, const Transform& pose)
     if (flying_) resetChase(pose.rotation * aircraftNose);
     else
     {
+        if (aircraft.pitchAimLocked) aircraft.aim = pose.rotation * aircraftNose;
+        aircraft.pitchAimLocked = false;
         aircraft.keyboardSteering = false;
         aircraft.manualPitch = aircraft.manualRoll = aircraft.manualYaw = 0;
         position_ = camera_.position();

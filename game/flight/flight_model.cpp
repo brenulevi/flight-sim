@@ -18,8 +18,8 @@ namespace
     constexpr float liftAtZeroAlpha = 0.22f;
     constexpr float liftSlope = 4.9f;
     constexpr float criticalAlpha = glm::radians(15.5f);
-    constexpr float maxPropulsivePower = 125000.0f;
-    constexpr float maxStaticThrust = 2800.0f;
+    constexpr float maxPropulsivePower = 225000.0f;
+    constexpr float maxStaticThrust = 3500.0f;
     constexpr float elevatorGain = 0.56f;
     constexpr float aileronGain = 0.35f;
     constexpr float rudderGain = 0.24f;

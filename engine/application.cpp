@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "frame_trace.h"
 #include "platform/window.h"
 #include "rendering/renderer.h"
 #include "scene/scene.h"
@@ -31,6 +32,7 @@ void Application::run()
     if (!scenes_->active()) throw std::logic_error("Application requires an initial scene request");
     window_->setCursorCaptured(scenes_->active()->capturesCursor());
 
+    FrameTrace trace;
     const double startTime = glfwGetTime();
     double sceneStartTime = startTime;
     double previousTime = startTime;
@@ -67,16 +69,32 @@ void Application::run()
             }
         }
         const auto [inputWidth, inputHeight] = window_->contentSize();
-        scene.update({input, deltaSeconds, static_cast<float>(now - sceneStartTime),
-                      window_->cursorCaptured(), inputWidth, inputHeight, *scenes_});
-        renderer_->renderScene(scene, width, height);
+        trace.begin(width, height);
+        {
+            FrameTrace::Scope timing(FrameTrace::Update);
+            scene.update({input, deltaSeconds, static_cast<float>(now - sceneStartTime),
+                          window_->cursorCaptured(), inputWidth, inputHeight, *scenes_});
+        }
+        {
+            FrameTrace::Scope timing(FrameTrace::Render);
+            FrameTrace::gpuMark(FrameTrace::RenderStart);
+            renderer_->renderScene(scene, width, height);
+            FrameTrace::gpuMark(FrameTrace::RenderEnd);
+        }
         if (now >= nextTitleUpdate)
         {
             const auto title = scene.status();
             window_->setTitle(title.empty() ? title_.c_str() : title.c_str());
             nextTitleUpdate = now + 0.15;
         }
-        window_->swapBuffers();
-        window_->pollEvents();
+        {
+            FrameTrace::Scope timing(FrameTrace::Swap);
+            window_->swapBuffers();
+        }
+        {
+            FrameTrace::Scope timing(FrameTrace::Events);
+            window_->pollEvents();
+        }
+        trace.end();
     }
 }

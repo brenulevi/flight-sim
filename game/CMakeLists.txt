@@ -58,12 +58,11 @@ endforeach()
 
 # Voxel destruction runs every physics step during a crash. At -O0 the glm-heavy
 # loops are 10-20x slower, so keep these few files optimized (with symbols) in Debug.
-option(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG "Compile voxel destruction hot paths with -O2 in Debug builds" ON)
-if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG AND NOT MSVC)
-    set_source_files_properties(
+if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG)
+    mine_flight_optimize_debug_sources(
         voxel/voxel_grid.cpp
         flight/aircraft_structure.cpp
         flight/aircraft_crush.cpp
-        terrain/terrain.cpp
-        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+        effects/aircraft_debris.cpp
+        terrain/terrain.cpp)
 endif()

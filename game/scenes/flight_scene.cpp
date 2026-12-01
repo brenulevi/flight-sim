@@ -125,7 +125,7 @@ void FlightScene::update(const SceneUpdate& frame)
         }
         camera_.updateLookAround(frame.cursorCaptured && input.key(GLFW_KEY_C).down && !aircraft.state().crashed,
                                   frame.deltaSeconds, mouse);
-        controls_.update(aircraft.state(), camera_.steeringCamera(), input, frame.deltaSeconds, mouse,
+        controls_.update(aircraft.state(), aircraft.transform().rotation, camera_.steeringCamera(), input, frame.deltaSeconds, mouse,
                          frame.inputWidth, frame.inputHeight);
     }
     else

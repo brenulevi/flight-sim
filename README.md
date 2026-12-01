@@ -5,14 +5,14 @@ MineFlight starts in the air in a single-engine airplane.
 A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starting area. Its blue **AI** marker shows its distance when visible. The autopilot uses the same flight physics as your airplane, surveys terrain before spawning, checks the terrain ahead, and manages throttle and stall recovery. It cruises roughly 300 m above the highest terrain along its patrol. Your controls and **R** restart affect your own airplane; the AI keeps flying its route.
 
 - **Mouse** or **arrow keys** to aim the flight path. The amber ring marks your aim, the green cross marks the airplane's nose, and the small green circle with wings marks the actual flight path.
-- **A / D** rolls left or right while cursor steering stays active. **W / S** commands nose-down or nose-up pitch, and **Q / E** applies left or right rudder. Pitch and rudder keys temporarily override cursor steering. You can still move the target, and the aircraft steers toward it again when you release the override keys.
+- **A / D** rolls left or right while cursor steering stays active. Holding **W / S** commands nose-down or nose-up pitch and locks the aim ring to the nose. Mouse and arrow steering resume from that direction when you release the pitch keys. **Q / E** applies left or right rudder while you can still move the cursor target.
 - **Shift / Ctrl** increases or decreases throttle. **X** cuts throttle to idle.
 - **R** to restart in the air above your current location. **V** cycles camera zoom through **1x / 1.5x / 2.5x**. **F4** switches between the airplane and the detached free camera.
 - Hold **Z** for **4x aiming zoom** and finer mouse aiming. Release it to restore your selected **V** zoom level.
 - Hold **C** and move the mouse to look around your airplane while keeping the flight-path target fixed. Release **C** to smoothly return to the chase view. **WASD**, **Q / E**, and throttle controls remain available while looking around.
 - **Middle mouse button** designates the aircraft nearest the amber aim ring (screen center in free camera). A lock turns the aim ring and target marker red and shows range, speed, altitude above terrain, and closing speed; positive closing speed means you are getting closer. The lock follows the aircraft offscreen with an edge indicator. Click the locked aircraft again or click empty space to release it. Terrain blocking the view, destruction, or range beyond 8 km clears the lock.
 - Hold **Left mouse button** to fire the forward-mounted **7.7 mm light machine gun**: 900 rounds/minute, 600 rounds, and a 760 m/s muzzle velocity. **R** restores your airplane and rearms the gun. Firing is disabled in free camera, after a crash, or with the cursor released.
-- With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity; the gun panel shows flight time. The white **SHOT** diamond predicts your current burst's position at that intercept time (600 m without a lock). If the trajectory reaches terrain first, it becomes an **IMPACT** marker at that surface. Targets beyond the gun's ballistic reach show **TARGET OUT OF GUN RANGE**. The existing large steering ring still controls the flight path; the gun fires along the actual nose direction.
+- With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity. The gun panel shows flight time or **TARGET OUT OF GUN RANGE**. The large steering ring controls the flight path, and the gun fires along the aircraft's nose direction.
 - **Esc** releases the mouse. **Left-click** in the window to capture it again.
 
 The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the left, and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
@@ -27,7 +27,7 @@ Terrain impacts remove actual 50 cm voxels in a local region, with rounder cuts 
 
 Voxel meshes merge coplanar exposed faces, and the surviving aircraft collider merges solid regions into boxes. Each damage commit creates at most eight rigid fragments, with 24 in total. Each fragment uses a compound of merged voxel boxes and has a 16-second lifetime. Extra fragments and fatal crashes use a separate pool of up to 65,536 individual cube particles, rendered with one instanced draw; the current airplane contains 8,856 voxels. Cube debris has gravity, cached terrain bounce/settling, and a 5–8 second lifetime, without voxel-to-voxel rigid-body collisions. Restart clears both pools.
 
-Crushing runs every physics step, but connectivity, fragments, meshes, mass and the aircraft collider are committed once per frame. Craters are carved at most every 0.12 seconds. Terrain collider and visual rebuilds after a crater run on workers, and the old collider stays active until its replacement is installed, at most one per frame. While a collider near the aircraft is older than the terrain, or a contact closes faster than 2.5 m/s, the crush model resolves the aircraft's terrain contacts instead of Jolt, so a stale or half-voxel-misaligned collider cannot stop the airplane rigidly. In Debug builds, Jolt and the destruction hot paths compile with `-O2`; turn off `MINE_FLIGHT_OPTIMIZE_JOLT_IN_DEBUG` and `MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG` to step through them. Physics runs at 120 Hz with at most eight substeps per update and drops excess catch-up time after a stall. Visual cube debris advances once per frame rather than once per physics substep.
+Crushing runs every physics step, but connectivity, fragments, meshes, mass and the aircraft collider are committed once per frame. Craters are carved at most every 0.12 seconds. Terrain collider and visual rebuilds after a crater run on workers, and the old collider stays active until its replacement is installed, at most one per frame. While a collider near the aircraft is older than the terrain, or a contact closes faster than 2.5 m/s, the crush model resolves the aircraft's terrain contacts instead of Jolt, so a stale or half-voxel-misaligned collider cannot stop the airplane rigidly. Debug builds optimize Jolt and the crash and particle hot paths while keeping debug symbols. Turn off `MINE_FLIGHT_OPTIMIZE_JOLT_IN_DEBUG` or `MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG` to step through the corresponding code without optimization. Physics runs at 120 Hz with at most eight substeps per update and drops excess catch-up time after a stall. Visual cube debris advances once per frame rather than once per physics substep.
 
 In free camera, **WASD** moves, **Space / Left Ctrl** changes altitude, **Left Shift** boosts, and **R** drops the rigid-body cube. Launch `mine-flight --sandbox` to open the material and lighting demo. Jolt simulates the airplane and cube at 120 Hz against the same stepped terrain geometry used for rendering.
 
@@ -62,6 +62,20 @@ ctest --test-dir build --output-on-failure
 ```
 
 The executable stays in the build directory. Shaders and textures are copied into the engine and game build directories; their paths are configured at build time, so launching from another working directory also works.
+
+## Capture an FPS drop
+
+Use a Release build for a gameplay capture. In PowerShell from the project root:
+
+```powershell
+$env:MINE_FLIGHT_FRAME_TRACE = "$PWD\impact-frames.csv"
+.\build\Release\mine-flight.exe
+Remove-Item Env:MINE_FLIGHT_FRAME_TRACE
+```
+
+Fly normally for a few seconds, reproduce the hit, let the particles clear, then close the game to finish the CSV. Use a different filename for each capture. On Linux, set the same variable when launching the game, for example `MINE_FLIGHT_FRAME_TRACE=impact-frames.csv ./build/mine-flight`.
+
+Sort by `frame_ms` and use `impacts`, `sprites`, and `voxels` to locate the hit and the following frames. CPU times cover physics, aircraft damage, terrain carving and streaming, particle simulation, render submission, and swapping. Some columns are nested, so adding them would double-count work. GPU times are recorded separately for the scene and its particle pass. A blank GPU cell means the timestamp result was unavailable. A long swap can include waiting for earlier GPU work or presentation.
 
 ## Multiplayer
 

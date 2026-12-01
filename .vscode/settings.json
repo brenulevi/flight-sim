@@ -1,5 +1,0 @@
-{
-    "cmake.cmakePath": "/opt/st/stm32cubeide_2.2.0/plugins/com.st.stm32cube.ide.mcu.externaltools.cmake.linux64_1.1.200.202605190741/tools/bin/cmake",
-    "cmake.ctestPath": "/opt/st/stm32cubeide_2.2.0/plugins/com.st.stm32cube.ide.mcu.externaltools.cmake.linux64_1.1.200.202605190741/tools/bin/ctest",
-    "cmake.buildDirectory": "${workspaceFolder}/build/restructure"
-}

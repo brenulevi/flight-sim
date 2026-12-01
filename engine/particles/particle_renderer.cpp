@@ -6,7 +6,9 @@
 #include <cmath>
 #include <stdexcept>
 #include <glm/common.hpp>
+#include <glm/geometric.hpp>
 #include <entt/entity/registry.hpp>
+#include "frame_trace.h"
 #include "particle_system.h"
 #include "ecs/components.h"
 #include "rendering/vertex_buffer_layout.h"
@@ -29,6 +31,9 @@ void ParticleRenderer::draw(const entt::registry& entities, const RenderView& vi
 {
     sprites_.clear();
     voxels_.clear();
+    const auto viewProjection = view.viewProjection();
+    const glm::vec4 clipWRow{viewProjection[0].w,viewProjection[1].w,viewProjection[2].w,viewProjection[3].w};
+    const glm::vec4 depthRow{-view.view[0].z,-view.view[1].z,-view.view[2].z,-view.view[3].z};
     for (const auto entity : entities.view<const ParticleEmitter>())
     {
         const auto& emitter = entities.get<ParticleEmitter>(entity);
@@ -37,24 +42,26 @@ void ParticleRenderer::draw(const entt::registry& entities, const RenderView& vi
         for (const auto& p : emitter.system->particles())
         {
             if (p.age < 0) continue;
+            const glm::vec4 center{p.position,1};
+            if (!(glm::dot(clipWRow,center) > 0)) continue;
             const float fraction=p.age/p.lifetime;
             const float fade=1-glm::smoothstep(p.fadeOutFraction,1.0f,fraction);
             const float fadeIn=p.fadeIn > 0 ? glm::smoothstep(0.0f,p.fadeIn,p.age) : 1.0f;
             const float opacity=p.color.a*fade*fadeIn;
+            if (!(opacity > 0)) continue;
             const bool voxel=p.shape==ParticleShape::Voxel;
             const float radius=std::lerp(p.radius,p.endRadius,fraction)*(voxel ? fade : 1.0f);
-            const float depth=-(view.view*glm::vec4(p.position,1)).z;
-            const float clipW=(view.viewProjection()*glm::vec4(p.position,1)).w;
-            if (clipW > 0 && opacity > 0)
-                (voxel ? voxels_ : sprites_).push_back({{p.position,radius},{glm::vec3(p.color),voxel ? 1.0f : opacity},
-                    {static_cast<float>(p.shape),p.seed,p.settled ? 0.0f : p.age},depth});
+            const float depth=voxel ? 0.0f : glm::dot(depthRow,center);
+            (voxel ? voxels_ : sprites_).push_back({{p.position,radius},{glm::vec3(p.color),voxel ? 1.0f : opacity},
+                {static_cast<float>(p.shape),p.seed,p.settled ? 0.0f : p.age},depth});
         }
     }
     if (sprites_.empty() && voxels_.empty()) return;
+    FrameTrace::particles(sprites_.size(), voxels_.size());
     std::ranges::sort(sprites_,std::greater{},&Sprite::depth);
     TransparentPass state(true);
     shader_.use();
-    shader_.setMat4("viewProjection",view.viewProjection());
+    shader_.setMat4("viewProjection",viewProjection);
     shader_.setVec3("projectionScale",{view.projection[0][0],view.projection[1][1],0});
     array_.bind(); buffer_.bind();
     if (!voxels_.empty())
