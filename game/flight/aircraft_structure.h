@@ -1,7 +1,10 @@
 #pragma once
 
 #include "airplane_mesh.h"
+#include "aircraft_layout.h"
 #include "flight_model.h"
+
+class AircraftBlueprint;
 
 struct AircraftFragment
 {
@@ -34,8 +37,12 @@ class AircraftStructure
 public:
     static constexpr float fatalAirframeFraction = 0.35f;
     static constexpr float fatalMassFraction = 0.40f;
-    AircraftStructure();
+    explicit AircraftStructure(const AircraftBlueprint* blueprint = nullptr);
     void reset();
+    const AircraftLayout& layout() const { return layout_; }
+    const std::array<glm::vec3, AircraftLayout::partCount>& pivots() const { return pivots_; }
+    glm::quat controlRotation(std::size_t part, const ControlSurfaces& deflection) const;
+    glm::vec3 mountPoint(AircraftAttachment attachment) const;
     std::size_t damageMaskSize() const { return damageMaskSize_; }
     std::vector<std::uint8_t> damageMask() const;
     bool applyDamageMask(std::span<const std::uint8_t> mask, std::vector<AircraftVoxel>& chips);
@@ -60,5 +67,11 @@ private:
     std::array<VoxelGrid,7> original_;
     std::array<VoxelGrid,7> parts_;
     std::array<float,7> densities_{};
+    AircraftLayout layout_;
+    std::array<glm::vec3, AircraftLayout::partCount> pivots_ = AirplaneMesh::partOrigins;
+    std::array<float, AircraftIntegrity::sectionsPerWing * 2> wingAreaScales_{};
+    std::array<float, 4> controlAreaScales_{1, 1, 1, 1};
+    bool authored_ = false;
+    float originalMass_ = Aircraft::mass;
     std::size_t damageMaskSize_ = 0;
 };

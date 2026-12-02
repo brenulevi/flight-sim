@@ -77,6 +77,10 @@ add_executable(flight-model-tests flight_model_tests.cpp)
 target_link_libraries(flight-model-tests PRIVATE mine-flight-game)
 add_test(NAME flight-model COMMAND flight-model-tests)
 
+add_executable(landing-gear-tests landing_gear_tests.cpp)
+target_link_libraries(landing-gear-tests PRIVATE mine-flight-game)
+add_test(NAME landing-gear COMMAND landing-gear-tests)
+
 add_executable(aircraft-autopilot-tests aircraft_autopilot_tests.cpp)
 target_link_libraries(aircraft-autopilot-tests PRIVATE mine-flight-game)
 add_test(NAME aircraft-autopilot COMMAND aircraft-autopilot-tests)

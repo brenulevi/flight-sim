@@ -1,5 +1,7 @@
 #include "flight_targeting.h"
 
+#include "vehicles/vehicle_instance.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -74,7 +76,7 @@ std::optional<FlightTargetInfo> FlightTargeting::info(const entt::registry& enti
 {
     if (!liveAircraft(entities, observer) || !liveAircraft(entities, target_)) return std::nullopt;
     const auto readBody = [&](entt::entity entity) {
-        if (const auto* replica = entities.try_get<ReplicatedFlightPose>(entity)) return replica->body;
+        if (const auto* replica = entities.try_get<ReplicatedVehiclePose>(entity)) return replica->body;
         return physics.bodyState(entity);
     };
     const auto body = readBody(target_);

@@ -35,7 +35,7 @@ FlightAudio::FlightAudio()
     crash_ = load("crash.wav");
 }
 
-void FlightAudio::enqueue(const FlightSoundEvent& event)
+void FlightAudio::enqueue(const WorldSoundEvent& event)
 {
     if (events_.size() < 96) events_.push_back(event);
 }
@@ -117,27 +117,27 @@ void FlightAudio::playEvents(glm::vec3 listener, entt::entity localPilot, bool c
 {
     for (const auto& event : events_)
     {
-        const bool localGun = event.kind == FlightSound::gun && event.source == localPilot && chase;
+        const bool localGun = event.kind == WorldSound::gun && event.source == localPilot && chase;
         if (!localGun && glm::distance(listener, event.position) >= audibleRange) continue;
         AudioSource source{.position = audioVector(event.position), .spatial = !localGun};
         switch (event.kind)
         {
-        case FlightSound::gun:
+        case WorldSound::gun:
             source.gain = localGun ? 0.30f : 0.53f;
             source.referenceDistance = 42;
             mixer_.play(gun_, source);
             break;
-        case FlightSound::dirt:
+        case WorldSound::dirt:
             source.gain = 0.30f;
             source.referenceDistance = 23;
             mixer_.play(dirt_, source);
             break;
-        case FlightSound::metal:
+        case WorldSound::metal:
             source.gain = 0.30f;
             source.referenceDistance = 26;
             mixer_.play(metal_, source);
             break;
-        case FlightSound::crash:
+        case WorldSound::crash:
             if (std::ranges::any_of(recentCrashes_, [&](const auto& crash) {
                 return glm::distance(event.position, crash.position) < 18;
             })) break;

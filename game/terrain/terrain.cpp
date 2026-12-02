@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "airfield.h"
 #include "terrain_lod.h"
 #include "frame_trace.h"
 #include "voxel/voxel_grid.h"
@@ -34,9 +35,11 @@ namespace
                                                      {c, normal, color}, {d, normal, color}});
         chunk.indices.insert(chunk.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
+
 }
 
-Terrain::Terrain(std::uint32_t seed, bool recordEdits) : seed_(seed), recordEdits_(recordEdits)
+Terrain::Terrain(std::uint32_t seed, bool recordEdits, bool withAirfield)
+    : seed_(seed), recordEdits_(recordEdits), withAirfield_(withAirfield)
 {
 }
 
@@ -238,6 +241,11 @@ float Terrain::baseHeight(int x, int z) const
 {
     const float worldX = static_cast<float>(x) * cellSize;
     const float worldZ = static_cast<float>(z) * cellSize;
+    const float fieldX = worldX + cellSize * 0.5f - Airfield::centerX;
+    const float fieldZ = worldZ + cellSize * 0.5f;
+    const float fromField = std::max({0.0f, -fieldX - 52.0f, fieldX - 84.0f,
+                                     Airfield::northEnd - 64.0f - fieldZ, fieldZ - Airfield::southEnd - 64.0f});
+    if (withAirfield_ && fromField == 0.0f) return Airfield::elevation;
     const float along = 0.48f * worldX + 0.877f * worldZ;
     const float across = 0.877f * worldX - 0.48f * worldZ;
 
@@ -260,7 +268,9 @@ float Terrain::baseHeight(int x, int z) const
                          8.0f * noise(worldX / 42.0f, worldZ / 42.0f, 0x53u);
     const float elevation = 28.0f + foothills + range * (110.0f + 280.0f * massif + 360.0f * ridge * ridge + detail);
     constexpr float step = 2.0f;
-    return step * std::floor(elevation / step);
+    const float graded = withAirfield_ && fromField < 144.0f
+        ? std::lerp(Airfield::elevation, elevation, glm::smoothstep(0.0f, 144.0f, fromField)) : elevation;
+    return step * std::floor(graded / step);
 }
 
 TerrainChunk Terrain::buildChunk(ChunkCoord coord) const
@@ -357,6 +367,9 @@ TerrainChunk Terrain::buildChunk(ChunkCoord coord) const
 
 std::pair<glm::vec3, glm::vec3> Terrain::colors(int x, int z, float top, const std::array<float, 4>& neighbors) const
 {
+    if (withAirfield_ && Airfield::paved((x + 0.5f) * cellSize, (z + 0.5f) * cellSize))
+        return {{0.22f, 0.23f, 0.24f}, {0.29f, 0.22f, 0.16f}};
+
     const float moisture = noise(x / 57.0f, z / 57.0f, 0xd2u);
     const float shade = std::lerp(0.93f, 1.07f, noise(x / 2.7f, z / 2.7f, 0xe5u));
     const glm::vec3 grass = glm::mix(glm::vec3{0.48f, 0.52f, 0.25f}, glm::vec3{0.20f, 0.39f, 0.20f}, moisture);

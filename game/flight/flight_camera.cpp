@@ -58,6 +58,7 @@ void FlightCamera::toggle(Aircraft& aircraft, const Transform& pose)
         aircraft.pitchAimLocked = false;
         aircraft.keyboardSteering = false;
         aircraft.manualPitch = aircraft.manualRoll = aircraft.manualYaw = 0;
+        aircraft.wheelBrake = false;
         position_ = camera_.position();
         const auto direction = glm::transpose(glm::mat3(camera_.view())) * aircraftNose;
         yaw_ = std::atan2(direction.x, -direction.z);

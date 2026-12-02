@@ -29,6 +29,7 @@ public:
         glm::vec3{0,0.15f,tailHinge}, glm::vec3{0,0,finHinge}};
     static std::array<VoxelGrid, 7> voxelParts();
     static std::shared_ptr<const Mesh> uploadVoxels(const VoxelGrid& grid, glm::vec3 offset = {});
+    static std::shared_ptr<const Mesh> landingGear(std::size_t wheel, bool relocated = false);
 
 private:
     std::shared_ptr<const Mesh> airframe_;

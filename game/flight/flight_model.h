@@ -1,12 +1,15 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include "physics/physics_world.h"
+#include "landing_gear.h"
 
 struct WingSection
 {
     float fraction = 1.0f;
     glm::vec3 center{0};
+    float areaScale = 1.0f;
 };
 
 struct AircraftIntegrity
@@ -27,9 +30,14 @@ struct AircraftIntegrity
     }
     float wingFraction(int side) const
     {
-        float sum=0;
-        for (int i=0; i<sectionsPerWing; ++i) sum+=wings[side*sectionsPerWing+i].fraction;
-        return sum/sectionsPerWing;
+        float remaining = 0, total = 0;
+        for (int i = 0; i < sectionsPerWing; ++i)
+        {
+            const auto& strip = wings[side * sectionsPerWing + i];
+            remaining += strip.areaScale * strip.fraction;
+            total += strip.areaScale;
+        }
+        return total > 0 ? remaining / total : 0;
     }
 };
 
@@ -57,6 +65,11 @@ struct Aircraft
     float currentMass = mass;
     AircraftIntegrity integrity;
     glm::vec3 aerodynamicReferenceCenter{0};
+    std::optional<glm::vec3> thrustMount;
+    glm::vec3 thrustDirection{0, 0, -1};
+    std::array<float, 4> controlScale{1, 1, 1, 1};
+    std::array<glm::vec3, LandingGear::hubs.size()> gearHubs = LandingGear::hubs;
+    unsigned int steerableGear = 1;
 
     glm::vec3 aim{0.0f, 0.0f, -1.0f};
     float manualPitch = 0.0f;
@@ -69,6 +82,9 @@ struct Aircraft
     bool autopilotSteering = false;
     bool pitchAimLocked = false;
     bool recovering = false;
+    bool wheelBrake = false;
+    bool grounded = false;
+    std::uint8_t failedGear = 0;
     bool crashed = false;
     bool obliterated = false;
     ControlSurfaces surfaces;
@@ -82,7 +98,6 @@ struct Aircraft
 
 struct PlayerAircraft {};
 
-struct ReplicatedFlightPose { BodyState body; };
 
 struct FlightForces
 {

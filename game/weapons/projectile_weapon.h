@@ -7,6 +7,8 @@
 #include "ballistics.h"
 #include "particles/particle_system.h"
 
+void emitProjectileImpact(ParticleSystem& particles, glm::vec3 point, glm::vec3 normal, bool metal);
+
 struct GunProjectile
 {
     glm::vec3 position, velocity;
@@ -22,18 +24,17 @@ struct ProjectileHit
     entt::entity entity = entt::null; // null means terrain
 };
 
-// Ballistic simulation and gun cadence run on the same fixed clock as the aircraft.
+// Ballistic simulation and gun cadence run on the same fixed clock as vehicle physics.
 // Sweeps and damage are supplied by the world, keeping this simulation headless.
-class FlightWeapons
+class ProjectileWeapon
 {
 public:
     static constexpr float reloadSeconds = 2.0f;
     using Trace = std::function<std::optional<ProjectileHit>(glm::vec3,glm::vec3,entt::entity)>;
     using Impact = std::function<void(const ProjectileHit&,glm::vec3,const WeaponDefinition&)>;
-    explicit FlightWeapons(WeaponDefinition weapon = {}, bool renderEffects = true);
+    explicit ProjectileWeapon(WeaponDefinition weapon, bool renderEffects = true);
     void setReplicaState(int ammunition, float hitFeedback, float reloadRemaining);
     void emitMuzzle(const BodyState& shooter);
-    void emitImpact(glm::vec3 point, glm::vec3 normal, bool metal);
     void emitTracer(glm::vec3 start, glm::vec3 end, int samples = 5);
     void stepEffects(float seconds);
     void setTrigger(bool down) { trigger_ = down; }

@@ -227,7 +227,7 @@ namespace
     void aircraftCollisions()
     {
         entt::registry entities;
-        FlightWorld world(entities, FlightWorldMode::dedicated);
+        FlightWorld world(entities, WorldMode::dedicated);
         auto& first = world.addPeerAircraft(1);
         auto& second = world.addPeerAircraft(2);
         const auto intact = first.structure().count();

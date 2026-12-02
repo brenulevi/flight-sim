@@ -26,7 +26,7 @@ int main(int argc, char** argv)
         std::signal(SIGTERM, stop);
 
         entt::registry entities;
-        FlightWorld world(entities, FlightWorldMode::dedicated);
+        FlightWorld world(entities, WorldMode::dedicated);
         FlightHost host(world, port, false);
         std::cout << "MineFlight dedicated server listening on UDP " << port << std::endl;
 
