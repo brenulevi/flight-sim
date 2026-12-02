@@ -345,12 +345,12 @@ namespace
         click(newButton, GLFW_MOUSE_BUTTON_LEFT);
         require(blueprint->count() > 1, "New erased the design before confirmation");
         click(newButton, GLFW_MOUSE_BUTTON_LEFT);
-        require(blueprint->count() == 1 && !analyzeAircraft(*blueprint).flightReady,
-                "A blank design should start from one frame voxel and not be ready to fly");
+        require(blueprint->count() == 2 && !analyzeAircraft(*blueprint).flightReady,
+                "A blank design should start from two seed voxels and not be ready to fly");
         chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
         require(blueprint->count() > 1000, "Undo did not bring back the design replaced by New");
         chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
-        require(blueprint->count() == 1, "Redo did not return to the blank design");
+        require(blueprint->count() == 2, "Redo did not return to the blank design");
 
         std::optional<glm::ivec3> first;
         blueprint->forEachVoxel([&](glm::ivec3 at, std::uint8_t, std::uint8_t) { first = at; });
@@ -370,7 +370,7 @@ namespace
         const auto blank = AircraftBlueprint::load(blankSave.path);
         Aircraft emptyEquipment;
         AircraftStructure(&blank).updateAircraft(emptyEquipment);
-        require(blank.count() == 1 && emptyEquipment.integrity.engine == 0 && emptyEquipment.aero.engines.empty() &&
+        require(blank.count() == 2 && emptyEquipment.integrity.engine == 0 && emptyEquipment.aero.engines.empty() &&
                 emptyEquipment.wheelCount == 1, "Blank design loaded with implicit stock equipment");
     }
 

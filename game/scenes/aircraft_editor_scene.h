@@ -165,6 +165,7 @@ private:
     std::optional<std::size_t> selectedEngine_;
     std::optional<std::size_t> selectedWheel_;
     bool renaming_ = false;
+    bool renameRecorded_ = false;
     bool confirmNew_ = false;
     bool requestedFlight_ = false;
     std::string message_;

@@ -13,6 +13,10 @@ add_executable(voxel-damage-tests voxel_damage_tests.cpp)
 target_link_libraries(voxel-damage-tests PRIVATE mine-flight-game)
 add_test(NAME voxel-damage COMMAND voxel-damage-tests)
 
+add_executable(aircraft-design-tests aircraft_design_tests.cpp)
+target_link_libraries(aircraft-design-tests PRIVATE mine-flight-game)
+add_test(NAME aircraft-design COMMAND aircraft-design-tests)
+
 add_executable(lighting-tests lighting_tests.cpp)
 target_link_libraries(lighting-tests PRIVATE engine)
 add_test(NAME lighting COMMAND lighting-tests)

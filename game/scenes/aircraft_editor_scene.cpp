@@ -715,10 +715,15 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
             return;
         }
         confirmNew_ = false;
+        // Two seed voxels straddle the centerline so mirrored building stays symmetric.
         auto blank = AircraftBlueprint::blank();
-        blank.setVoxel(blank.cellAt({0.05f, 0.05f, 0.05f}), encodeVoxel(BlockType::frame, color_));
-        replaceDesign(std::move(blank), "BLANK DESIGN   BUILD OUT FROM THE FIRST FRAME VOXEL");
+        for (const float x : {-0.05f, 0.05f}) blank.setVoxel(blank.cellAt({x, 0.05f, 0.05f}), encodeVoxel(BlockType::frame, color_));
+        replaceDesign(std::move(blank), "BLANK DESIGN   BUILD OUT FROM THE SEED VOXELS");
         selectTool(Tool::place);
+        message_ = "BLANK DESIGN   CLICK OR DRAG ON THE SEED TO BUILD   MIRROR KEEPS IT SYMMETRIC";
+        frameCamera(initialAzimuth, initialElevation);
+        distance_ = 4.0f;
+        updateCamera();
     }).active = confirmNew_;
 
     // Tools.
@@ -888,7 +893,7 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
         const float third = (panelWidth - 8) / 3;
         auto& rename = add({{panelX, y}, {third, 24}}, renaming_ ? "DONE" : "RENAME", [this] {
             renaming_ = !renaming_;
-            if (renaming_) beginEdit();
+            renameRecorded_ = false;
             message_ = renaming_ ? "TYPE A NAME   L AND R PREFIXES PAIR MIRRORED GROUPS   ENTER TO FINISH" : "";
         });
         rename.enabled = selectedControl_.has_value();
@@ -1013,6 +1018,9 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
         if (pressed(GLFW_KEY_BACKSPACE) && !name.empty()) name.pop_back();
         if (name != before)
         {
+            // One undo step per rename.
+            if (!renameRecorded_) beginEdit();
+            renameRecorded_ = true;
             blueprint_->control(*selectedControl_).name = name;
             edited();
         }
@@ -1021,6 +1029,7 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
     else
     {
         renaming_ = false;
+        renameRecorded_ = false;
         if (control)
         {
             if (pressed(GLFW_KEY_Z)) shift ? redo() : undo();
@@ -1465,7 +1474,7 @@ void AircraftEditorScene::drawPanel(UiCanvas& canvas, const Layout& placement) c
             text({panelX, y}, value, color);
             y += 17;
         };
-        row(format("MASS     %.0f KG   %zu VOXELS", data.mass, data.voxels), massColor);
+        row(format(data.mass < 100 ? "MASS     %.1f KG   %zu VOXELS" : "MASS     %.0f KG   %zu VOXELS", data.mass, data.voxels), massColor);
         row(format("CG       X%+.2f Y%+.2f Z%+.2f", data.centerOfMass.x, data.centerOfMass.y, data.centerOfMass.z), massColor);
         row(format("INERTIA  P%.0f Y%.0f R%.0f", data.inertia[0][0], data.inertia[1][1], data.inertia[2][2]), muted);
         y += 6;

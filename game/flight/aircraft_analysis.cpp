@@ -62,6 +62,19 @@ namespace
     };
 
     constexpr std::array<glm::ivec3, 6> neighbors{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+    // Faces and edges: a diagonal staircase of voxels forms one tilted panel.
+    constexpr auto edgeNeighbors = [] {
+        std::array<glm::ivec3, 18> result{};
+        std::size_t n = 0;
+        for (int z = -1; z <= 1; ++z)
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x)
+                {
+                    const int moved = (x != 0) + (y != 0) + (z != 0);
+                    if (moved == 1 || moved == 2) result[n++] = glm::ivec3{x, y, z};
+                }
+        return result;
+    }();
 
     float helmboldSlope(float aspectRatio)
     {
@@ -198,7 +211,7 @@ void AircraftAnalysis::liftingSurfaces(std::span<const DesignVoxel> voxels, floa
         for (std::size_t head = 0; head < members.size(); ++head)
         {
             const auto key = keyOf(voxels[members[head]].center, cellSize);
-            for (const auto step : neighbors)
+            for (const auto step : edgeNeighbors)
             {
                 const int next = index.at(key + step);
                 if (next < 0 || visited[next] || thickness[next] != axis) continue;
