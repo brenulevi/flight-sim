@@ -226,18 +226,21 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
     const glm::vec2 speed{centerX - spread, canvas.y * 0.42f};
     const glm::vec2 altitude{centerX + spread, speed.y};
     char value[48];
-    hud.centeredText(speed - glm::vec2{0, 34}, "KM/H", 1.45f, scaleColor);
-    std::snprintf(value, sizeof(value), "%.0f", telemetry.airspeed * 3.6f);
+    // Knots in the box, km/h below it.
+    hud.centeredText(speed - glm::vec2{0, 34}, "KT", 1.45f, scaleColor);
+    std::snprintf(value, sizeof(value), "%.0f", telemetry.airspeed * 1.943844f);
     hud.box(speed, {82, 32}, value, 2.7f);
+    std::snprintf(value, sizeof(value), "%.0f KM/H", telemetry.airspeed * 3.6f);
+    hud.centeredText(speed + glm::vec2{0, 29}, value, 1.45f, scaleColor);
     std::snprintf(value, sizeof(value), "THR %.0f%%", aircraft.throttle * 100.0f);
-    hud.centeredText(speed + glm::vec2{0, 29}, value, 1.45f, phosphor);
-    hud.line(speed + glm::vec2{-27, 46}, speed + glm::vec2{27, 46}, 1.0f, scaleColor);
+    hud.centeredText(speed + glm::vec2{0, 47}, value, 1.45f, phosphor);
+    hud.line(speed + glm::vec2{-27, 64}, speed + glm::vec2{27, 64}, 1.0f, scaleColor);
     const float powerX = -27.0f + std::clamp(aircraft.enginePower, 0.0f, 1.0f) * 54.0f;
-    hud.line(speed + glm::vec2{powerX, 42}, speed + glm::vec2{powerX, 50}, 2.0f, phosphor);
+    hud.line(speed + glm::vec2{powerX, 60}, speed + glm::vec2{powerX, 68}, 2.0f, phosphor);
     std::snprintf(value, sizeof(value), "AOA %+.1f", glm::degrees(telemetry.angleOfAttack));
-    hud.centeredText(speed + glm::vec2{0, 66}, value, 1.4f, scaleColor);
-    std::snprintf(value, sizeof(value), "%+.1f G", telemetry.loadFactor);
     hud.centeredText(speed + glm::vec2{0, 84}, value, 1.4f, scaleColor);
+    std::snprintf(value, sizeof(value), "%+.1f G", telemetry.loadFactor);
+    hud.centeredText(speed + glm::vec2{0, 102}, value, 1.4f, scaleColor);
 
     hud.centeredText(altitude - glm::vec2{0, 34}, "M AGL", 1.45f, scaleColor);
     std::snprintf(value, sizeof(value), "%.0f", altitudeAgl);

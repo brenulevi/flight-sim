@@ -15,7 +15,7 @@ A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starti
 - With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity. The gun panel shows flight time or **TARGET OUT OF GUN RANGE**. The large steering ring controls the flight path, and the gun fires along the aircraft's nose direction.
 - **Esc** opens the pause menu and releases the mouse. Select **Resume** or press **Esc** again to keep flying. Select **Disconnect** to return to the main menu. Offline flight pauses while the menu is open. Multiplayer sessions continue running, and disconnecting as the host ends the session for everyone.
 
-The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the left, and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
+The Hornet-inspired HUD shows heading across the top, airspeed in knots on the left (km/h below it), and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
 
 ## Aircraft workshop
 

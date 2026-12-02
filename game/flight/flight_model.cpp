@@ -269,7 +269,16 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
         glm::smoothstep(glm::radians(12.0f), glm::radians(50.0f), std::abs(desiredBank));
     const float descentSupport = 0.5f * gravity * std::cos(pathAngle);
     const float verticalLiftDemand = std::lerp(pathAcceleration, std::max(pathAcceleration, descentSupport), turnWeight);
-    const float desiredLift = mass * verticalLiftDemand / predictedLiftUp;
+    const auto loadsFor = [&](glm::vec3 commands) {
+        return aerodynamicLoads(model, center, localVelocity, angularVelocity, density, deflectionsFor(model, commands));
+    };
+    // The lift curve assumes neutral surfaces. Holding an angle of attack takes tail download
+    // (or a flap's extra lift), so measure the lift at the current deflections and ask for
+    // the difference too; otherwise a stable design pulls less g than the assist expects.
+    const float modelLift = pressureArea * (model.zeroLift + liftSlope * std::clamp(alpha, -criticalAlpha, criticalAlpha)) * std::cos(beta);
+    const float currentLift = glm::dot(rotation * loadsFor(aircraft.surfaces.axes()).force, liftDirection);
+    const float liftBias = aircraft.grounded ? 0.0f : std::clamp(modelLift - currentLift, -0.4f * mass * gravity, 0.4f * mass * gravity);
+    const float desiredLift = mass * verticalLiftDemand / predictedLiftUp + liftBias;
     float targetAlpha = std::clamp((desiredLift / std::max(pressureArea * std::cos(beta), 1.0f) - model.zeroLift) /
                                    liftSlope, -glm::radians(13.0f), glm::radians(25.0f));
     if (aircraft.grounded)
@@ -304,9 +313,6 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
 
     const float authority = std::lerp(1.0f, 0.32f, separation) * std::cos(beta);
     const float elevatorAuthority = std::lerp(1.0f, 0.68f, separation) * std::cos(beta);
-    const auto loadsFor = [&](glm::vec3 commands) {
-        return aerodynamicLoads(model, center, localVelocity, angularVelocity, density, deflectionsFor(model, commands));
-    };
     const auto neutralLoads = loadsFor(glm::vec3{0});
     const auto acceleration = (rotation * (thrustForce + neutralLoads.force)) / mass - worldUp * gravity;
     const float horizontalSpeed = std::hypot(body.linearVelocity.x, body.linearVelocity.z);
@@ -330,7 +336,7 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float pitchCoefficient = elevatorAuthority * std::clamp(1.10f * (targetAlpha - alpha), -0.205f, 0.205f) +
                                    recoveryPitch - 0.38f * dampingRates.x - 0.035f * separation * stallSign * wingFraction;
     const float rollCoefficient = authority * std::clamp(bankGain * rollError, -0.14f, 0.14f) +
-                                  0.11f * dampingRates.z * wingFraction;
+                                  0.12f * dampingRates.z * wingFraction;
     const float yawCoefficient = authority * (0.17f * beta + 0.055f * coordinatedRate + aimRudder) + 0.080f * dampingRates.y;
     const float handling = pressure * handlingArea;
     const glm::vec3 referenceMoment{handling * handlingChord * pitchCoefficient, -handling * handlingSpan * yawCoefficient,
@@ -343,14 +349,22 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     glm::vec3 assist{0};
     if (!aircraft.crashed && !model.controls.empty())
     {
-        const auto neutral = neutralLoads.torque + thrustTorque;
+        // Pitch follows the flight-path demand exactly, so its natural moments are all cancelled.
+        // In roll and yaw only a steady turn's moments are cancelled: the airframe's own damping
+        // still resists other rotation on top of the commanded moment, so bank changes settle.
+        const auto turnRate = inverse * worldUp * std::clamp(headingRate, -0.65f, 0.65f);
+        const glm::vec3 steadyTurn{angularVelocity.x, turnRate.y, turnRate.z};
+        const auto staticLoads = [&](glm::vec3 commands) {
+            return aerodynamicLoads(model, center, localVelocity, steadyTurn, density, deflectionsFor(model, commands)).torque;
+        };
+        const auto neutral = staticLoads(glm::vec3{0}) + thrustTorque;
         constexpr float probe = 0.25f;
         glm::mat3 effect{0};
         for (int axis = 0; axis < 3; ++axis)
         {
             glm::vec3 command{0};
             command[axis] = probe;
-            effect[axis] = (loadsFor(command).torque + thrustTorque - neutral) / probe;
+            effect[axis] = (staticLoads(command) + thrustTorque - neutral) / probe;
         }
         assist = allocateCommands(effect, desiredMoment - neutral, glm::inverse(model.inertia));
     }
