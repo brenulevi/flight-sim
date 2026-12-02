@@ -254,7 +254,7 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
     }
     if (aircraft.grounded)
         hud.centeredText({centerX, 103.0f}, aircraft.wheelBrake ? "BRAKING" : "GROUND  Q/E STEER  SPACE BRAKE", 1.45f, phosphor);
-    if (aircraft.failedGear != 0)
+    if ((aircraft.failedGear & aircraft.installedGear) != 0)
         hud.centeredText({centerX, 127.0f}, "GEAR DAMAGED", 1.45f, warning);
 
     const auto aim = projectDirection(viewProjection, aircraft.pitchAimLocked ? nose : aircraft.aim, canvas);

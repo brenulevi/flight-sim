@@ -5,6 +5,7 @@
 
 #include <glm/mat4x4.hpp>
 
+#include "aircraft_layout.h"
 #include "rendering/mesh.h"
 #include "voxel/voxel_grid.h"
 
@@ -30,6 +31,8 @@ public:
     static std::array<VoxelGrid, 7> voxelParts();
     static std::shared_ptr<const Mesh> uploadVoxels(const VoxelGrid& grid, glm::vec3 offset = {});
     static std::shared_ptr<const Mesh> landingGear(std::size_t wheel, bool relocated = false);
+    static std::shared_ptr<const Mesh> engine(EngineKind kind);
+    static Transform engineTransform(glm::vec3 mount, glm::vec3 mountNormal);
 
 private:
     std::shared_ptr<const Mesh> airframe_;

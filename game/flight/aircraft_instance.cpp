@@ -57,6 +57,13 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
     }
     if (material)
     {
+        const auto& layout = structure_.layout();
+        if (layout.engine)
+        {
+            const auto pose = AirplaneMesh::engineTransform(structure_.mountPoint(*layout.engine), layout.engineMountNormal);
+            engineModel_ = create(AirplaneMesh::engine(layout.engineKind), entity_, pose.position);
+            entities_.get<Transform>(engineModel_) = pose;
+        }
         for (std::size_t i = 0; i < wheels_.size(); ++i)
         {
             const auto& mount = structure_.layout().gear[i];
@@ -82,6 +89,7 @@ AircraftInstance::~AircraftInstance()
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     if (emitter_ != entt::null) entities_.destroy(emitter_);
     if (smokeEmitter_ != entt::null) entities_.destroy(smokeEmitter_);
+    if (engineModel_ != entt::null) entities_.destroy(engineModel_);
     for (const auto wheel : wheels_) if (wheel != entt::null) entities_.destroy(wheel);
     for (const auto surface : surfaces_) entities_.destroy(surface);
     for (const auto wing : wings_) entities_.destroy(wing);
@@ -93,6 +101,8 @@ void AircraftInstance::setVisible(bool visible)
     const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
     for (const auto part : parts)
         if (auto* renderer = entities_.try_get<MeshRenderer>(part)) renderer->visible = visible && bool(renderer->mesh);
+    if (engineModel_ != entt::null)
+        entities_.get<MeshRenderer>(engineModel_).visible = visible && state().integrity.engine > 0;
     for (std::size_t i = 0; i < wheels_.size(); ++i)
         if (auto* renderer = entities_.try_get<MeshRenderer>(wheels_[i]))
             renderer->visible = visible && !(state().failedGear & (1u << i));
@@ -146,8 +156,10 @@ void AircraftInstance::updateVisualEffects(float seconds)
 
     constexpr float smokeThreshold = 0.60f;
     const auto& aircraft = state();
+    const auto& layout = structure_.layout();
+    const bool missingEngine = layout.engine ? aircraft.integrity.engine <= 0.0f : !layout.useStockEquipment;
     const float severity = std::clamp(1.0f - aircraft.integrity.engine / smokeThreshold, 0.0f, 1.0f);
-    if (!(severity > 0) || aircraft.obliterated || !entities_.get<MeshRenderer>(entity_).visible)
+    if (missingEngine || !(severity > 0) || aircraft.obliterated || !entities_.get<MeshRenderer>(entity_).visible)
     {
         smokeCredit_ = 0;
         previousSmokeOrigin_.reset();
@@ -157,7 +169,8 @@ void AircraftInstance::updateVisualEffects(float seconds)
     const auto* replica = entities_.try_get<ReplicatedVehiclePose>(entity_);
     const auto body = replica ? replica->body : physics_.bodyState(entity_);
     const auto& pose = body.transform;
-    const auto origin = pose.position + pose.rotation * glm::vec3{0, 0.52f, -3.15f};
+    const auto smokePoint = aircraft.thrustMount.value_or(glm::vec3{0, 0.52f, -3.15f});
+    const auto origin = pose.position + pose.rotation * smokePoint;
     const float rate = 64.0f * severity;
     smokeCredit_ += rate * std::min(seconds, 0.1f);
     const auto previous = previousSmokeOrigin_.value_or(origin - body.linearVelocity * seconds);
@@ -594,6 +607,8 @@ void AircraftInstance::animate()
     if (const auto* root = entities_.try_get<MeshRenderer>(entity_))
     {
         const auto& aircraft = state();
+        if (engineModel_ != entt::null)
+            entities_.get<MeshRenderer>(engineModel_).visible = root->visible && aircraft.integrity.engine > 0;
         for (std::size_t i = 0; i < wheels_.size(); ++i)
         {
             auto& wheel = entities_.get<Transform>(wheels_[i]);

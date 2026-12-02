@@ -59,6 +59,7 @@ public:
     std::vector<BoxCollider> colliders() const;
     const VoxelGrid& part(std::size_t index) const { return parts_.at(index); }
     float mass() const;
+    float partMass(std::size_t part) const;
     bool fatalDamage() const;
     // Visits every surviving voxel once; no flood fill, remeshing, or collision shapes.
     std::vector<AircraftVoxel> obliterate();

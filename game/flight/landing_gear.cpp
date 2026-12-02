@@ -35,8 +35,8 @@ namespace LandingGear
             const auto wheel = 1u << i;
             if (aircraft.failedGear & wheel) continue;
             const auto hub = origin + rotation * aircraft.gearHubs[i];
-            constexpr float rayLength = tireRadius + 0.35f;
-            const auto start = hub + up * 0.35f;
+            constexpr float rayLength = tireRadius + probeStartAboveHub;
+            const auto start = hub + up * probeStartAboveHub;
             const auto hit = terrain.trace(start, start - up * rayLength);
             if (!hit) continue;
 
@@ -50,9 +50,9 @@ namespace LandingGear
                 aircraft.failedGear |= wheel;
                 continue;
             }
-            const bool noseWheel = i == 0;
-            const float spring = noseWheel ? 34000.0f : 52000.0f;
-            const float damping = noseWheel ? 2900.0f : 4100.0f;
+            const bool standardWheel = aircraft.standardGear & wheel;
+            const float spring = standardWheel ? 52000.0f : 34000.0f;
+            const float damping = standardWheel ? 4100.0f : 2900.0f;
             const float load = std::clamp(spring * compression - damping * velocity.y, 0.0f, spring * 0.36f);
             result.compression[i] = compression;
             if (load <= 0.0f) continue;
@@ -62,7 +62,7 @@ namespace LandingGear
             const auto right = glm::cross(forward, up);
             const float speed = glm::dot(velocity, forward);
             const float lateralSpeed = glm::dot(velocity, right);
-            const float rolling = load * (!noseWheel && aircraft.wheelBrake ? 0.70f : 0.025f);
+            const float rolling = load * (standardWheel && aircraft.wheelBrake ? 0.70f : 0.025f);
             const float grip = load * (terrain.hasAirfield() && Airfield::paved(point.x, point.z) ? 0.82f : 0.58f);
             const float drag = std::clamp(speed * 6500.0f, -rolling, rolling);
             auto tireForce = -forward * drag - right * (lateralSpeed * 5300.0f);

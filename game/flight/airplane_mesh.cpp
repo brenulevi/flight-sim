@@ -175,11 +175,43 @@ std::shared_ptr<const Mesh> AirplaneMesh::airframe() const { return airframe_; }
 std::shared_ptr<const Mesh> AirplaneMesh::wing(std::size_t index) const { return wings_.at(index); }
 std::shared_ptr<const Mesh> AirplaneMesh::surface(std::size_t index) const { return surfaces_.at(index); }
 
+std::shared_ptr<const Mesh> AirplaneMesh::engine(EngineKind kind)
+{
+    Geometry geometry;
+    if (kind == EngineKind::jet)
+    {
+        constexpr glm::vec3 metal{0.53f, 0.58f, 0.61f};
+        const std::array duct{Section{-1.0f, 0.22f, 0.22f, 0, charcoal}, Section{-0.78f, 0.33f, 0.33f, 0, metal},
+                              Section{-0.20f, 0.33f, 0.33f, 0, metal}, Section{0.0f, 0.23f, 0.23f, 0, charcoal}};
+        fuselage(geometry, duct);
+    }
+    else
+    {
+        const std::array spinner{Section{-0.42f, 0.025f, 0.025f, 0, ivory},
+                                 Section{-0.28f, 0.17f, 0.17f, 0, red},
+                                 Section{0.0f, 0.17f, 0.17f, 0, charcoal}};
+        fuselage(geometry, spinner);
+        constexpr std::array blade{glm::vec3{0.08f, -0.075f, -0.27f}, glm::vec3{0.83f, -0.02f, -0.27f},
+                                   glm::vec3{0.90f, 0.075f, -0.27f}, glm::vec3{0.08f, 0.095f, -0.27f}};
+        geometry.panel(blade, {0, 0, 0.035f}, charcoal);
+        auto opposite = blade;
+        for (auto& point : opposite) point *= glm::vec3{-1, -1, 1};
+        geometry.panel(opposite, {0, 0, 0.035f}, charcoal);
+    }
+    return upload(geometry);
+}
+
+Transform AirplaneMesh::engineTransform(glm::vec3 mount, glm::vec3 mountNormal)
+{
+    const auto up = std::abs(mountNormal.y) > 0.9f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
+    return {mount + mountNormal * (voxelSize * 0.5f), glm::quatLookAtRH(mountNormal, up)};
+}
+
 std::shared_ptr<const Mesh> AirplaneMesh::landingGear(std::size_t wheel, bool relocated)
 {
     Geometry geometry;
     const float mount = relocated ? 0.0f : -LandingGear::hubs[wheel].x * 0.76f;
-    const float strutHeight = relocated ? 0.95f : 0.84f;
+    const float strutHeight = relocated ? LandingGear::mountDrop : 0.84f;
     geometry.panel({{{0.06f, 0.0f, -0.08f}, {-0.06f, 0.0f, -0.08f},
                      {mount - 0.06f, strutHeight, -0.08f}, {mount + 0.06f, strutHeight, -0.08f}}},
                    {0, 0, 0.16f}, {0.44f, 0.46f, 0.48f});

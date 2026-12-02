@@ -119,9 +119,11 @@ namespace
         glfwSetMouseButtonCallback(handle, button);
         glfwSetKeyCallback(handle, key);
         glfwSetScrollCallback(handle, scroll);
+        int viewWidth = 800;
+        int viewHeight = 600;
         const auto frame = [&] {
             window.pollEvents();
-            scenes.active()->update({window.input(), 0, 0, false, 800, 600, scenes});
+            scenes.active()->update({window.input(), 0, 0, false, viewWidth, viewHeight, scenes});
         };
         const auto tap = [&](int code) {
             key(handle, code, 0, GLFW_PRESS, 0);
@@ -153,7 +155,8 @@ namespace
         require(glm::distance(camera.position(), initialEye) < 0.001f, "Home did not frame the aircraft");
 
         const auto project = [&](glm::vec3 point) {
-            const auto projected = camera.projection(800.0f / 600) * camera.view() * glm::vec4{point, 1};
+            const auto& activeCamera = scenes.active()->camera();
+            const auto projected = activeCamera.projection(800.0f / 600) * activeCamera.view() * glm::vec4{point, 1};
             const auto ndc = glm::vec2(projected) / projected.w;
             return glm::vec2{(ndc.x + 1) * 400, (1 - ndc.y) * 300};
         };
@@ -190,6 +193,31 @@ namespace
             frame();
         };
 
+        viewWidth = 1200;
+        click({1061, 177}, GLFW_MOUSE_BUTTON_LEFT);
+        require(workshopItems() == 0, "Widescreen view button did not stay at the right edge");
+        UiCanvas widePlan;
+        scenes.active()->uiLayers().front()(widePlan, RenderView{viewWidth, viewHeight, {}, {}, {}});
+        const auto wideVertices = widePlan.vertices();
+        bool fullWidthPlan = false;
+        for (std::size_t i = 0; i + 2 < wideVertices.size(); i += 3)
+            if (wideVertices[i].position == glm::vec2{0, 133} &&
+                wideVertices[i + 1].position == glm::vec2{1028, 133} &&
+                wideVertices[i + 2].position == glm::vec2{1028, 532})
+                fullWidthPlan = true;
+        require(fullWidthPlan, "Plan view did not fill the widescreen viewport");
+        click({1061, 177}, GLFW_MOUSE_BUTTON_LEFT);
+        require(workshopItems() >= 7, "Widescreen view button could not return to the builder");
+        viewWidth = 800;
+        viewHeight = 900;
+        cursor(handle, 400, 750);
+        scroll(handle, 0, 1);
+        frame();
+        require(glm::length(camera.position()) < glm::length(initialEye),
+                "The taller viewport did not accept input below the original center area");
+        viewHeight = 600;
+        tap(GLFW_KEY_HOME);
+
         tap(GLFW_KEY_TAB);
         require(workshopItems() == 0, "2D view still submitted 3D aircraft geometry");
         click({420, 300}, GLFW_MOUSE_BUTTON_LEFT);
@@ -198,6 +226,31 @@ namespace
         require(glGetError() == GL_NO_ERROR, "2D workshop view did not render");
         tap(GLFW_KEY_TAB);
         require(workshopItems() >= 7, "Returning to 3D did not show the aircraft");
+
+        const auto workshopUiVertices = [&] {
+            UiCanvas canvas;
+            const RenderView view{800, 600, camera.projection(800.0f / 600), camera.view(), camera.position()};
+            scenes.active()->uiLayers().front()(canvas, view);
+            return canvas.vertices().size();
+        };
+        const auto buildingUi = workshopUiVertices();
+        tap(GLFW_KEY_I);
+        require(workshopUiVertices() > buildingUi, "Physics inspector did not draw its force and structure overlays");
+        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
+        require(wing.count() == stockCount, "Selecting a part in Physics changed the design");
+        renderer.renderScene(*scenes.active(), 800, 600);
+        require(glGetError() == GL_NO_ERROR, "Workshop physics view did not render");
+        tap(GLFW_KEY_I);
+
+        const auto paintCell = cell - outward;
+        const auto color = wing.get(paintCell) == 4 ? 2 : 4;
+        click({672, 275}, GLFW_MOUSE_BUTTON_LEFT);
+        click({655 + 39.0f * (color - 1), 435}, GLFW_MOUSE_BUTTON_LEFT);
+        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
+        require(wing.get(paintCell) == color && wing.count() == stockCount,
+                "The paint palette did not recolor the selected voxel in place");
+        tap(GLFW_KEY_V);
+        tap(GLFW_KEY_1);
 
         tap(GLFW_KEY_M);
         cursor(handle, 20, 50);
@@ -220,7 +273,7 @@ namespace
                 "3D face placement did not add a single voxel with mirroring disabled");
 
         const auto seatPixel = project({0.05f, 0.48f, -0.5f});
-        click({65, 525}, GLFW_MOUSE_BUTTON_LEFT);
+        click({674, 336}, GLFW_MOUSE_BUTTON_LEFT);
         click(seatPixel, GLFW_MOUSE_BUTTON_LEFT);
         require(blueprint->layout().seat && blueprint->layout().seat->part == 0,
                 "Workshop seat tool did not anchor to the clicked fuselage");
@@ -293,6 +346,45 @@ namespace
                 "An authored voxel did not participate in structural damage");
         world.resetAircraft();
         require(aircraft.structure().part(2).get(cell), "Reset did not restore the authored blueprint");
+
+        click({436, 41}, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->part(0).count() > 0, "New erased the design before confirmation");
+        click({436, 41}, GLFW_MOUSE_BUTTON_LEFT);
+        require(!blueprint->flightReady() && workshopItems() == 1, "A blank design retained stock geometry");
+        click({400, 291}, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->part(0).count() == 1, "Placing the first voxel did not seed the blank frame");
+        TemporaryBlueprint blankSave;
+        blueprint->save(blankSave.path);
+        const auto blank = AircraftBlueprint::load(blankSave.path);
+        Aircraft emptyEquipment;
+        AircraftStructure(&blank).updateAircraft(emptyEquipment);
+        require(blank.part(0).count() == 1 && emptyEquipment.integrity.engine == 0 && emptyEquipment.installedGear == 0 &&
+                emptyEquipment.failedGear == LandingGear::allWheels, "Blank design loaded with implicit stock equipment");
+
+        const auto firstMount = blueprint->cellAt(0, glm::vec3{0});
+        const auto mountPixel = project(blueprint->mountPoint({0, firstMount}));
+        click({674, 374}, GLFW_MOUSE_BUTTON_LEFT);
+        click(mountPixel, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->layout().gear[0] && blueprint->layout().gear[0]->cell == firstMount &&
+                blueprint->layout().steerableGear == 0, "The generic Wheel tool did not mount an unassigned wheel");
+        click(project(*blueprint->wheelHub(0)), GLFW_MOUSE_BUTTON_LEFT);
+        tap(GLFW_KEY_S);
+        Aircraft standardWheel;
+        AircraftStructure(blueprint.get()).updateAircraft(standardWheel);
+        require(standardWheel.installedGear == 1 && (standardWheel.standardGear & 1u) &&
+                standardWheel.steerableGear == 1, "The selected wheel did not use generic suspension and steering");
+
+        auto boxDesign = AircraftBlueprint::blank();
+        const AircraftAttachment first{0, boxDesign.cellAt(0, {0.55f, -0.15f, 0.05f})};
+        const AircraftAttachment second{0, first.cell + glm::ivec3{1, 0, 0}};
+        require(boxDesign.setPartVoxel(0, first.cell, 2) && boxDesign.setPartVoxel(0, second.cell, 3),
+                "Could not build the test assignment region");
+        require(!boxDesign.assignBox(first, second, 1) && boxDesign.part(0).count() == 2,
+                "An incompatible box assignment changed the source");
+        require(boxDesign.assignBox(first, second, 2) && boxDesign.part(0).count() == 0 &&
+                boxDesign.part(2).count() == 2 &&
+                boxDesign.part(2).get(boxDesign.cellAt(2, boxDesign.mountPoint(second))) == 3,
+                "Box assignment did not move each voxel into the selected role");
     }
 
     void exerciseAircraftModules()
@@ -309,6 +401,8 @@ namespace
         require(blueprint.setSeat(seat) && blueprint.setEngine(engine, {1, 0, 0}) &&
                 blueprint.setGear(1, wheel) && blueprint.toggleGearSteering(1) &&
                 blueprint.setHinge(2, {hingeStart, hingeEnd}), "Could not place the stock aircraft modules");
+        blueprint.setEngineKind(EngineKind::jet);
+        require(blueprint.reverseEngineThrust(), "Could not reverse the mounted jet");
         require(blueprint.flightReady(), "A connected authored hinge made the aircraft unlaunchable");
         const auto addedBody = bodyMount({0.05f, 0.05f, 3.95f});
         require(blueprint.setPartVoxel(0, addedBody.cell, 2), "Could not extend the fuselage");
@@ -317,6 +411,7 @@ namespace
         blueprint.save(savedModules.path);
         blueprint = AircraftBlueprint::load(savedModules.path);
         require(blueprint.layout().engine && blueprint.layout().engine->cell == engine.cell &&
+                blueprint.layout().engineKind == EngineKind::jet && blueprint.layout().engineMountNormal == glm::vec3{1, 0, 0} &&
                 blueprint.layout().gear[1] && blueprint.layout().gear[1]->cell == wheel.cell &&
                 blueprint.layout().hinges[2] && blueprint.layout().hinges[2]->last.cell == hingeEnd.cell,
                 "Blueprint round trip lost the engine, wheel, or hinge");
@@ -329,8 +424,11 @@ namespace
         require(glm::distance(player.state().gearHubs[1], expectedHub) < 0.0001f &&
                 (player.state().steerableGear & 2u), "Test flight ignored authored wheel location or steering");
         const BodyState still{{{0, 1000, 0}}, {0, 0, 0}, {0, 0, 0}};
-        const auto force = calculateFlightForces(still, player.state(), 0.0f).force;
-        require(force.x > 1000 && std::abs(force.z) < 0.01f, "The installed engine did not thrust along its face normal");
+        FlightForceSamples samples;
+        const auto force = calculateFlightForces(still, player.state(), 0.0f, &samples).force;
+        require(force.x < -2000 && std::abs(force.z) < 0.01f && samples.thrust == force &&
+                samples.thrustPoint == still.transform.position + blueprint.mountPoint(engine),
+                "The installed jet and inspector did not use the same reversed thrust and mount");
         const auto pivot = player.structure().pivots()[5];
         const auto expectedPivot = (blueprint.mountPoint(hingeStart) + blueprint.mountPoint(hingeEnd)) * 0.5f;
         require(glm::distance(pivot, expectedPivot) < 0.0001f &&

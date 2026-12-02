@@ -90,6 +90,7 @@ private:
     entt::entity entity_ = entt::null;
     entt::entity emitter_ = entt::null;
     entt::entity smokeEmitter_ = entt::null;
+    entt::entity engineModel_ = entt::null;
     std::array<entt::entity, 2> wings_;
     std::array<entt::entity, 4> surfaces_;
     std::array<entt::entity, LandingGear::hubs.size()> wheels_{entt::null, entt::null, entt::null};

@@ -21,14 +21,19 @@ The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the le
 
 Press **F6** from offline flight or launch `./build/mine-flight --editor`. The stock airplane opens with seven named regions. You can sculpt the fuselage, both wings, both roll surfaces, the pitch surface, and the yaw surface.
 
+- The right-hand palette contains view modes, build tools, mounts, color swatches, and mirroring. Each button shows its shortcut. **V** places, **E** erases with a left click, and **C** lets you click or drag across existing voxels to paint them. Click a swatch or press **1–4** to pick the color. **M** toggles mirror painting and placement.
+- **New Blank**, then **Confirm New**, clears the current design in the workshop. Click **Place First Voxel** to start your frame. Extend the frame, then choose a wing role and add voxels directly from the fuselage. A blank design starts without an engine or wheels. **Save** writes the current design to disk when you choose it.
 - **Left-click** adds a 10 cm voxel to the clicked face. **Auto** inherits the clicked part's role. Pick a named part to assign new voxels to that role, or **Shift + left-click** to reassign an existing voxel. **Right-click** erases, **1–4** picks a color, and **M** mirrors voxel edits.
-- **Seat** anchors the pilot to a body voxel. **Engine** anchors the engine to a body or wing face and uses that face's outward normal as the thrust direction. The three **Gear** tools place wheels below a clicked body or wing voxel. While a gear tool is selected, **S** toggles its steering.
-- To set a **Hinge**, first pick a roll, pitch, or yaw region. Then click two points along the edge of its supporting wing or fuselage. The movable voxels must meet that hinge. **P** or **Test Controls** animates the control surfaces. **R** reverses the selected custom hinge.
+- For a bulk assignment, pick the destination role, press **B**, and click two opposite corner voxels. The workshop assigns the occupied cells inside that box in one operation. **Esc** cancels the box selection.
+- **Seat** anchors the pilot to a body voxel. Select the engine tool and press **J** to choose a visible propeller or jet, then click a body or wing face. The face sets the initial thrust direction. Select the engine tool and press **R** to reverse thrust while keeping the model attached to the same face. The propeller is power-limited at speed. The jet uses a simplified 4.2 kN sea-level rating scaled by throttle and air density.
+- Select **Wheel** or press **W**, then click a body or wing voxel to place a wheel. Click an installed wheel to select it, then click a new mount to move it or press **S** to toggle its steering. Manually mounted wheels share the same suspension and brakes.
+- To set a **Hinge**, first pick a roll, pitch, or yaw region. Then click two points along the edge of its supporting wing or fuselage. The movable voxels must meet that hinge. **P** or the **Test** mode animates the control surfaces. **R** reverses the selected custom hinge.
+- **Physics** or **I** shows mass, weight, center of mass, thrust and its moment about the center of mass, wing lift, hinge axes, wheel contact rays and suspension travel, and disconnected structure. Set airspeed, angle of attack, and throttle with the inspector's **−/+** buttons. Click a part to see its mass and voxel count. Hover over that part to see the local crush load per voxel.
 - **Middle-drag** orbits, **Shift + middle-drag** pans, **scroll** zooms, and **Home** reframes. **Tab** switches to the 2D inspection view. **Scroll** or **[ / ]** changes its layer.
 - **Enter** or **Test Fly** flies the design offline. The aircraft uses the edited voxels for mass, lift, and structural damage. Destroying an authored mount can disable its engine or gear. **F6** returns to the workshop, and **R** after a crash restores the authored airplane.
 - **Save** and **Load** use `aircraft.wings` in the working directory. **Ctrl+S** and **Ctrl+O** do the same. The workshop can load the earlier wing-only saves.
 
-The workshop uses the stock airplane's seven roles, one engine, and three wheels. The editable volume extends around each stock part.
+The workshop supports seven flight roles, one engine mount, and three wheel mounts. The editable volume extends around each stock part. The engine model shows its mount and type, while voxel structure supplies the airframe's mass and collision shapes.
 
 ## Airfield
 

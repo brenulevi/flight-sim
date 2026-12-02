@@ -94,6 +94,15 @@ glm::ivec3 AircraftBlueprint::cellAt(std::size_t index, glm::vec3 position) cons
     return cellAtPoint(part(index), position);
 }
 
+AircraftBlueprint AircraftBlueprint::blank()
+{
+    AircraftBlueprint blueprint;
+    for (auto& grid : blueprint.parts_) grid.clear();
+    blueprint.layout_.useStockEquipment = false;
+    blueprint.layout_.steerableGear = 0;
+    return blueprint;
+}
+
 glm::vec3 AircraftBlueprint::mountPoint(AircraftAttachment mount) const
 {
     return part(mount.part).center(mount.cell);
@@ -148,6 +157,33 @@ bool AircraftBlueprint::moveVoxel(AircraftAttachment source, std::size_t destina
     return true;
 }
 
+bool AircraftBlueprint::assignBox(AircraftAttachment first, AircraftAttachment last, std::size_t destination)
+{
+    if (!inBounds(first) || !inBounds(last) || destination >= parts_.size()) return false;
+    const auto a = mountPoint(first), b = mountPoint(last);
+    const auto low = glm::min(a, b), high = glm::max(a, b);
+    auto edited = *this;
+    bool changed = false;
+    for (std::size_t partIndex = 0; partIndex < parts_.size(); ++partIndex)
+    {
+        if (partIndex == destination) continue;
+        const auto& grid = part(partIndex);
+        const auto begin = glm::max(cellAt(partIndex, low), glm::ivec3{0});
+        const auto end = glm::min(cellAt(partIndex, high), grid.size() - 1);
+        for (int z = begin.z; z <= end.z; ++z)
+            for (int y = begin.y; y <= end.y; ++y)
+                for (int x = begin.x; x <= end.x; ++x)
+                {
+                    const glm::ivec3 cell{x, y, z};
+                    if (!grid.get(cell)) continue;
+                    if (!edited.moveVoxel({partIndex, cell}, destination)) return false;
+                    changed = true;
+                }
+    }
+    if (changed) *this = std::move(edited);
+    return changed;
+}
+
 bool AircraftBlueprint::setSeat(AircraftAttachment mount)
 {
     if (mount.part != 0 || !part(0).get(mount.cell)) return false;
@@ -160,6 +196,14 @@ bool AircraftBlueprint::setEngine(AircraftAttachment mount, glm::vec3 direction)
     if (mount.part > 2 || !part(mount.part).get(mount.cell) || !validDirection(direction)) return false;
     layout_.engine = mount;
     layout_.thrustDirection = direction;
+    layout_.engineMountNormal = direction;
+    return true;
+}
+
+bool AircraftBlueprint::reverseEngineThrust()
+{
+    if (!layout_.engine) return false;
+    layout_.thrustDirection = -layout_.thrustDirection;
     return true;
 }
 
@@ -168,6 +212,14 @@ bool AircraftBlueprint::setGear(std::size_t wheel, AircraftAttachment mount)
     if (wheel >= layout_.gear.size() || mount.part > 2 || !part(mount.part).get(mount.cell)) return false;
     layout_.gear[wheel] = mount;
     return true;
+}
+
+std::optional<glm::vec3> AircraftBlueprint::wheelHub(std::size_t wheel) const
+{
+    const auto& mount = layout_.gear.at(wheel);
+    if (!mount) return layout_.useStockEquipment ? std::optional{LandingGear::hubs[wheel]} : std::nullopt;
+    if (!part(mount->part).get(mount->cell)) return {};
+    return mountPoint(*mount) - glm::vec3{0, LandingGear::mountDrop, 0};
 }
 
 bool AircraftBlueprint::toggleGearSteering(std::size_t wheel)
@@ -211,7 +263,7 @@ void AircraftBlueprint::save(const std::filesystem::path& path) const
     {
         std::ofstream file(temporary, std::ios::binary);
         file.exceptions(std::ios::badbit | std::ios::failbit);
-        file << "MINEFLIGHT-AIRCRAFT 2\n";
+        file << "MINEFLIGHT-AIRCRAFT 3\n";
         for (const auto& grid : parts_) writeGrid(file, grid);
         writeAttachment(file, layout_.seat);
         writeAttachment(file, layout_.engine);
@@ -224,6 +276,9 @@ void AircraftBlueprint::save(const std::filesystem::path& path) const
             writeAttachment(file, hinge ? std::optional{hinge->last} : std::nullopt);
             file << (hinge && hinge->reversed) << '\n';
         }
+        file << layout_.useStockEquipment << ' ' << static_cast<int>(layout_.engineKind) << '\n';
+        const auto normal = layout_.engineMountNormal;
+        file << normal.x << ' ' << normal.y << ' ' << normal.z << '\n';
         file.close();
         std::filesystem::rename(temporary, path);
     }
@@ -247,7 +302,7 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
         readGrid(file, blueprint.parts_[1]);
         readGrid(file, blueprint.parts_[2]);
     }
-    else if (header == "MINEFLIGHT-AIRCRAFT 2")
+    else if (header == "MINEFLIGHT-AIRCRAFT 2" || header == "MINEFLIGHT-AIRCRAFT 3")
     {
         for (auto& part : blueprint.parts_) readGrid(file, part);
         const auto readMount = [&](std::size_t maxPart) -> std::optional<AircraftAttachment> {
@@ -266,6 +321,7 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
         auto& direction = layout.thrustDirection;
         if (!(file >> direction.x >> direction.y >> direction.z) || !validDirection(direction))
             throw std::runtime_error("Invalid thrust direction");
+        layout.engineMountNormal = direction;
         for (auto& wheel : layout.gear) wheel = readMount(2);
         if (!(file >> layout.steerableGear) || layout.steerableGear >= (1u << layout.gear.size()))
             throw std::runtime_error("Invalid steering wheel flags");
@@ -279,6 +335,16 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
                 (first && (first->part != parent || last->part != parent || first->cell == last->cell)))
                 throw std::runtime_error("Invalid control hinge");
             if (first) layout.hinges[i] = ControlHinge{*first, *last, reversed};
+        }
+        if (header == "MINEFLIGHT-AIRCRAFT 3")
+        {
+            int kind;
+            if (!(file >> layout.useStockEquipment >> kind) || kind < 0 || kind > static_cast<int>(EngineKind::jet))
+                throw std::runtime_error("Invalid aircraft equipment");
+            layout.engineKind = static_cast<EngineKind>(kind);
+            auto& normal = layout.engineMountNormal;
+            if (!(file >> normal.x >> normal.y >> normal.z) || !validDirection(normal))
+                throw std::runtime_error("Invalid engine mount normal");
         }
         file >> std::ws;
     }

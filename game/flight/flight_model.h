@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include "physics/physics_world.h"
+#include "aircraft_layout.h"
 #include "landing_gear.h"
 
 struct WingSection
@@ -67,9 +68,11 @@ struct Aircraft
     glm::vec3 aerodynamicReferenceCenter{0};
     std::optional<glm::vec3> thrustMount;
     glm::vec3 thrustDirection{0, 0, -1};
+    EngineKind engineKind = EngineKind::propeller;
     std::array<float, 4> controlScale{1, 1, 1, 1};
     std::array<glm::vec3, LandingGear::hubs.size()> gearHubs = LandingGear::hubs;
     unsigned int steerableGear = 1;
+    unsigned int standardGear = LandingGear::stockStandardWheels;
 
     glm::vec3 aim{0.0f, 0.0f, -1.0f};
     float manualPitch = 0.0f;
@@ -84,6 +87,7 @@ struct Aircraft
     bool recovering = false;
     bool wheelBrake = false;
     bool grounded = false;
+    std::uint8_t installedGear = LandingGear::allWheels;
     std::uint8_t failedGear = 0;
     bool crashed = false;
     bool obliterated = false;
@@ -108,6 +112,20 @@ struct FlightForces
     bool recovering = false;
 };
 
+struct WingLiftSample
+{
+    glm::vec3 point{0};
+    glm::vec3 force{0};
+};
+
+struct FlightForceSamples
+{
+    glm::vec3 thrustPoint{0};
+    glm::vec3 thrust{0};
+    std::array<WingLiftSample, AircraftIntegrity::sectionsPerWing * 2> wingLift{};
+};
+
 // The airplane's local axes point right (+X), up (+Y), and forward (-Z).
-FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircraft, float seconds);
+FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircraft, float seconds,
+                                   FlightForceSamples* samples = nullptr);
 void stepAircraft(PhysicsWorld& physics, entt::entity entity, Aircraft& aircraft, float seconds);

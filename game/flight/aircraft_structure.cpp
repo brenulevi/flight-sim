@@ -273,8 +273,13 @@ float AircraftStructure::mass() const
 {
     float result=0;
     for (std::size_t i=0; i<parts_.size(); ++i)
-        result += densities_[i] * std::pow(parts_[i].cellSize(), 3) * parts_[i].count();
+        result += partMass(i);
     return result;
+}
+
+float AircraftStructure::partMass(std::size_t part) const
+{
+    return densities_.at(part) * std::pow(parts_.at(part).cellSize(), 3) * parts_[part].count();
 }
 
 bool AircraftStructure::fatalDamage() const
@@ -324,7 +329,8 @@ void AircraftStructure::updateAircraft(Aircraft& aircraft) const
         return initial ? static_cast<float>(parts_[part].count()) / initial : 0.0f;
     };
     integrity.airframe = surviving(0);
-    integrity.engine = regionFraction(parts_[0], original_[0], -4, -2.4f);
+    integrity.engine = layout_.useStockEquipment ? regionFraction(parts_[0], original_[0], -4, -2.4f) : 0.0f;
+    aircraft.engineKind = layout_.engineKind;
     const auto attached = [&](AircraftAttachment mount) { return parts_[mount.part].get(mount.cell) != 0; };
     if (const auto& engine = layout_.engine)
     {
@@ -333,12 +339,17 @@ void AircraftStructure::updateAircraft(Aircraft& aircraft) const
         aircraft.thrustDirection = layout_.thrustDirection;
     }
     aircraft.steerableGear = layout_.steerableGear;
+    aircraft.installedGear = layout_.useStockEquipment ? LandingGear::allWheels : 0u;
+    aircraft.standardGear = LandingGear::stockStandardWheels;
     for (std::size_t i = 0; i < layout_.gear.size(); ++i)
         if (const auto& wheel = layout_.gear[i])
         {
-            aircraft.gearHubs[i] = mountPoint(*wheel) + glm::vec3{0, -0.95f, 0};
+            aircraft.installedGear |= 1u << i;
+            aircraft.standardGear |= 1u << i;
+            aircraft.gearHubs[i] = mountPoint(*wheel) - glm::vec3{0, LandingGear::mountDrop, 0};
             if (!attached(*wheel)) aircraft.failedGear |= 1u << i;
         }
+        else if (!layout_.useStockEquipment) aircraft.failedGear |= 1u << i;
     integrity.elevator = surviving(5);
     integrity.rudder = surviving(6);
     for (std::size_t i = 0; i < aircraft.controlScale.size(); ++i)

@@ -20,6 +20,7 @@ namespace
     constexpr float criticalAlpha = glm::radians(15.5f);
     constexpr float maxPropulsivePower = 225000.0f;
     constexpr float maxStaticThrust = 3500.0f;
+    constexpr float maxJetThrust = 4200.0f;
     constexpr float elevatorGain = 0.56f;
     constexpr float aileronGain = 0.35f;
     constexpr float rudderGain = 0.24f;
@@ -48,8 +49,10 @@ namespace
     }
 }
 
-FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircraft, float seconds)
+FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircraft, float seconds,
+                                   FlightForceSamples* samples)
 {
+    if (samples) *samples = {};
     if (aircraft.obliterated) return {};
     const auto rotation = body.transform.rotation;
     const auto forward = rotation * localForward;
@@ -73,11 +76,18 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     }
     const float wingFraction = intactAreaScale > 0 ? survivingAreaScale / intactAreaScale : 0;
     const float liftAreaScale = survivingAreaScale / aircraft.integrity.wings.size();
-    const float propulsiveThrust = std::min(maxStaticThrust, maxPropulsivePower / std::max(airspeed, 1.0f));
+    const float propulsiveThrust = aircraft.engineKind == EngineKind::jet ? maxJetThrust :
+        std::min(maxStaticThrust, maxPropulsivePower / std::max(airspeed, 1.0f));
     FlightForces result;
     result.recovering = aircraft.recovering;
     result.force = rotation * aircraft.thrustDirection * (enginePower * densityRatio * propulsiveThrust);
-    result.torque = glm::cross(rotation * (aircraft.thrustMount.value_or(aircraft.aerodynamicReferenceCenter) - body.centerOfMass), result.force);
+    const auto thrustPoint = aircraft.thrustMount.value_or(aircraft.aerodynamicReferenceCenter);
+    result.torque = glm::cross(rotation * (thrustPoint - body.centerOfMass), result.force);
+    if (samples)
+    {
+        samples->thrustPoint = body.transform.position + rotation * thrustPoint;
+        samples->thrust = result.force;
+    }
     result.telemetry.airspeed = airspeed;
     result.telemetry.verticalSpeed = body.linearVelocity.y;
     result.telemetry.track = forward;
@@ -103,8 +113,9 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const auto sideDirection = unitOr(glm::cross(airflow, liftDirection), right);
     const float bodyDrag = 0.031f * 0.35f;
     glm::vec3 sectionTorque{0};
-    for (const auto& section : aircraft.integrity.wings)
+    for (std::size_t i = 0; i < aircraft.integrity.wings.size(); ++i)
     {
+        const auto& section = aircraft.integrity.wings[i];
         if (section.fraction <= 0) continue;
         const auto offset = rotation * (section.center - body.centerOfMass);
         const auto velocity = body.linearVelocity + glm::cross(body.angularVelocity, offset);
@@ -121,7 +132,10 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
                          separated*(0.11f+0.90f*std::pow(std::sin(sectionAlpha),2));
         const float area = wingArea / aircraft.integrity.wings.size() * section.areaScale * section.fraction;
         const float qArea = 0.5f * 1.225f * densityRatio * speed * speed * area;
-        const auto force = qArea * (unitOr(glm::cross(right,flow),up) * (cl * std::cos(sectionBeta)) - flow * cd);
+        const auto lift = unitOr(glm::cross(right,flow),up) * (cl * std::cos(sectionBeta));
+        const auto force = qArea * (lift - flow * cd);
+        if (samples)
+            samples->wingLift[i] = {body.transform.position + rotation * section.center, qArea * lift};
         result.force += force;
         sectionTorque += glm::cross(offset, force);
     }
