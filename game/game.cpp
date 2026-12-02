@@ -6,6 +6,7 @@
 #include "net/udp_socket.h"
 #include "scene/scene_manager.h"
 #include "scenes/flight_scene.h"
+#include "scenes/main_menu_scene.h"
 #include "scenes/sandbox_scene.h"
 #include "scenes/scene_ids.h"
 
@@ -36,10 +37,27 @@ GameConfig configureGame(std::span<const std::string_view> arguments)
 
     return {
         .application = {.width = 800, .height = 600, .title = "MineFlight"},
-        .initialScene = std::string(sandbox ? sandboxSceneId : flightSceneId),
+        .initialScene = std::string(sandbox ? sandboxSceneId : arguments.empty() ? mainMenuSceneId : flightSceneId),
         .registerScenes = [mode, address, port](SceneManager& scenes) {
-            scenes.registerScene(std::string(flightSceneId), [mode, address, port] {
-                return std::make_unique<FlightScene>(mode, address, port);
+            struct Launch
+            {
+                FlightWorldMode mode;
+                std::string address;
+                std::uint16_t port;
+                MainMenuSettings menu;
+            };
+            auto launch = std::make_shared<Launch>(Launch{mode, address, port,
+                {address.empty() ? "127.0.0.1" : address, std::to_string(port)}});
+            scenes.registerScene(std::string(mainMenuSceneId), [launch] {
+                return std::make_unique<MainMenuScene>(launch->menu,
+                    [launch](FlightWorldMode selectedMode, const std::string& selectedAddress, std::uint16_t selectedPort) {
+                        launch->mode = selectedMode;
+                        launch->address = selectedAddress;
+                        launch->port = selectedPort;
+                    });
+            });
+            scenes.registerScene(std::string(flightSceneId), [launch] {
+                return std::make_unique<FlightScene>(launch->mode, launch->address, launch->port);
             });
             scenes.registerScene(std::string(sandboxSceneId), [] { return std::make_unique<SandboxScene>(); });
         },

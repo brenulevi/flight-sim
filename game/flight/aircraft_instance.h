@@ -3,6 +3,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <random>
 #include <entt/entity/registry.hpp>
 
 #include "flight_model.h"
@@ -55,7 +56,7 @@ public:
     std::optional<StaticImpact> takeImpact() { return std::exchange(impact_, std::nullopt); }
     void animate();
     void updateDebris(float seconds);
-    void updateVoxelDebris(float seconds) { if (voxelDebris_) voxelDebris_->step(seconds, terrain_); }
+    void updateEffects(float seconds);
     const AircraftStructure& structure() const { return structure_; }
     std::size_t debrisCount() const { return debris_.size(); }
     std::size_t voxelDebrisCount() const { return voxelDebris_ ? voxelDebris_->system()->particles().size() : 0; }
@@ -81,6 +82,7 @@ private:
     const Terrain& terrain_;
     entt::entity entity_ = entt::null;
     entt::entity emitter_ = entt::null;
+    entt::entity smokeEmitter_ = entt::null;
     std::array<entt::entity, 2> wings_;
     std::array<entt::entity, 4> surfaces_;
     AircraftStructure structure_;
@@ -90,6 +92,10 @@ private:
     struct Debris { entt::entity entity; float remaining; };
     std::vector<Debris> debris_;
     std::optional<AircraftDebris> voxelDebris_;
+    std::shared_ptr<ParticleSystem> engineSmoke_;
+    std::minstd_rand smokeRandom_;
+    std::optional<glm::vec3> previousSmokeOrigin_;
+    float smokeCredit_ = 0;
     std::optional<StaticImpact> impact_;
     std::uint32_t damageRevision_ = 0;
     mutable std::vector<std::uint8_t> damageMask_;

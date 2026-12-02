@@ -12,6 +12,9 @@
 #include "net/udp_socket.h"
 #include "platform/window.h"
 #include "rendering/renderer.h"
+#include "scene/scene_manager.h"
+#include "scenes/flight_scene.h"
+#include "ui/ui_canvas.h"
 
 namespace
 {
@@ -53,6 +56,7 @@ namespace
 
         std::uint16_t port() const { return socket_.localPort(); }
         bool droppedBoth() const { return droppedDamage_ && droppedTerrain_; }
+        bool droppedFeed() const { return droppedFeed_; }
 
         void relay()
         {
@@ -71,6 +75,7 @@ namespace
                 const auto message = packet[4]; // Message type follows the protocol ID.
                 if (message == 5 && !std::exchange(droppedDamage_, true)) continue;
                 if (message == 6 && !std::exchange(droppedTerrain_, true)) continue;
+                if (message == 9 && !std::exchange(droppedFeed_, true)) continue;
                 socket_.send(client_, packet);
             }
         }
@@ -81,13 +86,50 @@ namespace
         UdpEndpoint client_;
         bool droppedDamage_ = false;
         bool droppedTerrain_ = false;
+        bool droppedFeed_ = false;
     };
+
+    void testFeedHud(Window& window)
+    {
+        entt::registry entities;
+        FlightWorld world(entities, FlightWorldMode::dedicated);
+        FlightHost host(world, 0, false);
+        FlightScene scene(FlightWorldMode::client, "localhost", host.port());
+        SceneManager scenes;
+        const auto update = [&] {
+            host.receive();
+            host.broadcast(step);
+            scene.update({window.input(), step, 0, false, 640, 480, scenes});
+        };
+        const auto feedVisible = [&] {
+            UiCanvas canvas;
+            scene.uiLayers().back()(canvas, RenderView{640, 480});
+            return !canvas.vertices().empty();
+        };
+        require(!feedVisible(), "Feed rendered before the client joined");
+        const auto handle = glfwGetCurrentContext();
+        const auto key = glfwSetKeyCallback(handle, nullptr);
+        require(key != nullptr, "Window is missing its keyboard callback");
+        glfwSetKeyCallback(handle, key);
+        key(handle, GLFW_KEY_ESCAPE, 0, GLFW_PRESS, 0);
+        key(handle, GLFW_KEY_ESCAPE, 0, GLFW_RELEASE, 0);
+        window.pollEvents();
+        update();
+        window.pollEvents();
+        require(!scene.capturesCursor(), "Escape did not open the multiplayer pause menu");
+        advance(update, feedVisible, "Client stopped connecting while the pause menu was open");
+        require(!scene.capturesCursor(), "Connecting closed the pause menu");
+        scene.update({window.input(), 6.1f, 6.1f, false, 640, 480, scenes});
+        require(!feedVisible(), "Connection notice did not expire");
+    }
 
     void testSession(FlightWorldMode mode)
     {
         entt::registry authorityEntities;
         FlightWorld authority(authorityEntities, mode);
-        FlightHost host(authority, 0, mode == FlightWorldMode::host);
+        std::vector<FlightFeedEvent> hostFeed;
+        FlightHost host(authority, 0, mode == FlightWorldMode::host,
+                        [&](FlightFeedEvent event) { hostFeed.push_back(event); });
 
         entt::registry clientEntities;
         FlightWorld clientWorld(clientEntities, FlightWorldMode::client);
@@ -97,7 +139,12 @@ namespace
             return std::ranges::any_of(sounds, [&](const auto& event) { return event.kind == kind && event.source == source; });
         };
         LossyLoopback relay(host.port());
-        FlightClient client(clientWorld, "localhost", relay.port());
+        std::vector<FlightFeedEvent> clientFeed;
+        FlightClient client(clientWorld, "localhost", relay.port(),
+                            [&](FlightFeedEvent event) { clientFeed.push_back(event); });
+        const auto countFeed = [](const auto& events, FlightFeedKind kind, bool local) {
+            return std::ranges::count_if(events, [=](const auto& event) { return event.kind == kind && event.local == local; });
+        };
         const auto update = [&] {
             relay.relay();
             host.receive();
@@ -109,6 +156,10 @@ namespace
             client.sendControls(step);
         };
         advance(update, [&] { return client.connected(); }, "Client could not join");
+        advance(update, [&] { return countFeed(clientFeed, FlightFeedKind::connected, true) == 1; },
+                "Dropped connection notice was not resent");
+        require(relay.droppedFeed() && countFeed(hostFeed, FlightFeedKind::connected, false) == 1,
+                "Host did not report the join exactly once");
 
         entt::entity shooter = entt::null;
         for (const auto pilot : authorityEntities.view<PlayerAircraft>())
@@ -200,25 +251,38 @@ namespace
 
         require(heard(FlightSound::crash), "Client did not receive the crash sound cue");
         require(relay.droppedBoth(), "Packet-loss test did not drop the expected damage and terrain packets");
+        advance(update, [&] { return countFeed(clientFeed, FlightFeedKind::destroyed, true) == 1; },
+                "Client did not receive its destruction notice");
 
         const auto recorded = authority.terrain().recordedEdits();
         const std::vector<TerrainRemoval> history(recorded.begin(), recorded.end());
         const auto expectedAiMesh = AirplaneMesh::uploadVoxels(ai.structure().part(0));
         entt::registry lateEntities;
         FlightWorld lateWorld(lateEntities, FlightWorldMode::client);
-        FlightClient late(lateWorld, "localhost", host.port());
+        std::vector<FlightFeedEvent> lateFeed;
+        std::optional<FlightClient> late;
+        late.emplace(lateWorld, "localhost", host.port(), [&](FlightFeedEvent event) { lateFeed.push_back(event); });
         advance([&] {
             update();
             lateWorld.update(step);
-            late.receive(step);
-            late.sendControls(step);
+            late->receive(step);
+            late->sendControls(step);
         }, [&] {
-            if (!late.connected()) return false;
+            if (!late->connected() || lateFeed.empty()) return false;
             const auto lateAi = findAiReplica(lateEntities);
             if (lateAi == entt::null || lateEntities.get<MeshRenderer>(lateAi).mesh->indexCount() != expectedAiMesh->indexCount())
                 return false;
             return std::ranges::none_of(history, [&](const auto& edit) { return lateWorld.terrain().solidAt(center(edit)); });
         }, "Late join did not receive the aircraft damage and terrain edits");
+        require(lateFeed.size() == 1 && lateFeed.front().kind == FlightFeedKind::connected && lateFeed.front().local,
+                "Late join received historical or duplicate notices");
+        advance(update, [&] { return countFeed(clientFeed, FlightFeedKind::connected, false) == 1; },
+                "Existing client did not see another pilot connect");
+        late.reset();
+        advance(update, [&] { return countFeed(clientFeed, FlightFeedKind::disconnected, false) == 1; },
+                "Existing client did not see another pilot disconnect");
+        require(countFeed(hostFeed, FlightFeedKind::disconnected, false) == 1,
+                "Host did not report the departure exactly once");
 
         advance(update, [&] { return plane.state().crashed; }, "Crash state did not reach the client");
         client.requestReset();
@@ -227,6 +291,10 @@ namespace
                    clientWorld.weapons().ammunition() == clientWorld.weapons().definition().ammunition;
         }, "Reset did not restore the aircraft and ammunition");
         require(!clientWorld.terrain().solidAt(*crater), "Aircraft reset erased the session's crater");
+        require(countFeed(clientFeed, FlightFeedKind::connected, true) == 1 &&
+                    countFeed(clientFeed, FlightFeedKind::destroyed, true) == 1 &&
+                    countFeed(hostFeed, FlightFeedKind::destroyed, false) == 1,
+                "Resent packets or a respawn duplicated a feed notice");
     }
 }
 
@@ -238,9 +306,10 @@ int main()
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         Window window(640,480,"MineFlight multiplayer tests");
         Renderer renderer;
+        testFeedHud(window);
         testSession(FlightWorldMode::dedicated);
         testSession(FlightWorldMode::host);
-        std::cout << "Both multiplayer modes replicated AI, gun damage, craters, and resets\n";
+        std::cout << "Both multiplayer modes replicated AI, gun damage, craters, resets, and feed notices\n";
         return EXIT_SUCCESS;
     }
     catch (const std::exception& error)

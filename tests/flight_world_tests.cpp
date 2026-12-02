@@ -16,6 +16,8 @@
 #include "flight/flight_camera.h"
 #include "flight/flight_controls.h"
 #include "scenes/flight_scene.h"
+#include "scenes/main_menu_scene.h"
+#include "scenes/scene_ids.h"
 #include "scene/scene_manager.h"
 #include "ui/ui_canvas.h"
 
@@ -24,6 +26,53 @@ namespace
     void require(bool value, const char* message)
     {
         if (!value) throw std::runtime_error(message);
+    }
+
+    void exerciseEngineSmoke()
+    {
+        entt::registry entities;
+        FlightWorld world(entities, FlightWorldMode::client);
+        auto& player = world.aircraft();
+        auto& peer = world.addPeerAircraft(1, 1, false);
+        player.setVisible(true);
+        peer.setVisible(true);
+        const auto cloudStats = [&](bool remote) {
+            struct Stats { int count = 0; float darkest = 1; } stats;
+            for (const auto entity : entities.view<const ParticleEmitter>())
+                for (const auto& puff : entities.get<const ParticleEmitter>(entity).system->particles())
+                    if (puff.shape == ParticleShape::Cloud && (puff.position.x > 50) == remote)
+                    {
+                        ++stats.count;
+                        stats.darkest = std::min(stats.darkest, puff.color.r);
+                    }
+            return stats;
+        };
+        const auto fly = [&](float z) {
+            constexpr float seconds = 1.0f / 60;
+            for (int frame = 0; frame < 30; ++frame)
+            {
+                player.setReplicaPose({{{0, 1500, z - frame}}, {0, 0, -60}, {0, 0, 0}});
+                peer.setReplicaPose({{{100, 1500, z - frame}}, {0, 0, -60}, {0, 0, 0}});
+                world.update(seconds);
+            }
+        };
+        player.state().integrity.engine = 0.60f;
+        fly(0);
+        require(cloudStats(false).count == 0 && cloudStats(true).count == 0, "Healthy engines emitted smoke");
+
+        player.state().integrity.engine = 0.45f;
+        peer.state().integrity.engine = 0;
+        fly(-30);
+        const auto light = cloudStats(false);
+        const auto heavy = cloudStats(true);
+        require(light.count > 0 && heavy.count > light.count && heavy.darkest < light.darkest,
+                "Engine smoke did not become denser and darker with damage");
+
+        player.resetReplica();
+        require(cloudStats(false).count == 0, "Aircraft reset kept its engine smoke");
+        peer.state().obliterated = true;
+        world.update(3.0f);
+        require(cloudStats(true).count == 0, "Destroyed aircraft kept emitting engine smoke");
     }
 
     void exerciseGuns(Renderer& renderer)
@@ -94,6 +143,7 @@ namespace
     void exerciseLookAround(Window& window, Renderer& renderer)
     {
         FlightScene scene;
+        MainMenuSettings menuSettings;
         SceneManager scenes;
         entt::entity player = entt::null;
         float nearest = 10000;
@@ -200,6 +250,38 @@ namespace
         require(!state.crashed && state.throttle == Aircraft{}.throttle, "R did not reset a crashed aircraft");
         key(handle, GLFW_KEY_R, 0, GLFW_RELEASE, 0);
         frame();
+
+        const auto tap = [&](int code, float seconds = 0) {
+            key(handle, code, 0, GLFW_PRESS, 0);
+            key(handle, code, 0, GLFW_RELEASE, 0);
+            frame(seconds);
+        };
+        const auto playerPosition = scene.registry().get<Transform>(player).position;
+        tap(GLFW_KEY_ESCAPE, PhysicsWorld::fixedStep);
+        require(!scene.capturesCursor(), "Opening the pause menu did not release the cursor");
+        frame(0.1f);
+        require(scene.registry().get<Transform>(player).position == playerPosition,
+                "Offline simulation moved while the pause menu was open");
+        renderer.renderScene(scene, 960, 540);
+        require(glGetError() == GL_NO_ERROR, "Pause menu rendering produced an OpenGL error");
+
+        cursor(handle, 480, 250);
+        mouseButton(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+        frame();
+        require(!scene.capturesCursor(), "Pressing Resume captured the cursor before the click ended");
+        mouseButton(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+        frame(PhysicsWorld::fixedStep);
+        require(scene.capturesCursor() && scene.registry().get<Transform>(player).position != playerPosition,
+                "Resume did not restart offline simulation and request cursor capture");
+
+        scenes.registerScene(std::string(mainMenuSceneId), [&] {
+            return std::make_unique<MainMenuScene>(menuSettings, [](FlightWorldMode, const std::string&, std::uint16_t) {});
+        });
+        tap(GLFW_KEY_ESCAPE);
+        tap(GLFW_KEY_DOWN);
+        tap(GLFW_KEY_ENTER);
+        require(scenes.applyPendingChange() && scenes.activeName() == mainMenuSceneId,
+                "Disconnect did not request the main menu");
     }
 
     void exerciseAutonomousAircraft(Window& window, Renderer& renderer, const char* capturePath)
@@ -218,8 +300,9 @@ namespace
         require(ai != entt::null && farthest > 1000, "AI airplane did not spawn ahead of the player");
         const auto initial = scene.registry().get<Transform>(ai).position;
         const RenderView view{960,540,scene.camera().projection(960.0f/540),scene.camera().view(),scene.camera().position()};
+        const auto& targetLayer = scene.uiLayers()[2];
         UiCanvas marker;
-        scene.uiLayers().back()(marker, view);
+        targetLayer(marker, view);
         require(!marker.vertices().empty(), "AI marker is not visible from the initial chase camera");
         entt::entity player = entt::null;
         for (const auto entity : aircraft) if (entity != ai) player = entity;
@@ -238,7 +321,7 @@ namespace
         };
         const auto redTargetUi = [&] {
             UiCanvas canvas;
-            scene.uiLayers().back()(canvas, view);
+            targetLayer(canvas, view);
             return std::any_of(canvas.vertices().begin(), canvas.vertices().end(), [](const UiVertex& vertex) {
                 return vertex.color.r > 0.9f && vertex.color.g < 0.3f;
             });
@@ -545,6 +628,7 @@ int main(int argc, char** argv)
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         Window window(960,540,"Flight world tests");
         Renderer renderer;
+        exerciseEngineSmoke();
         exerciseGuns(renderer);
         exerciseLookAround(window,renderer);
         exerciseFlight(window,renderer,argc>1 ? argv[1] : nullptr);

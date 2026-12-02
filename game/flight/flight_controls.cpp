@@ -39,6 +39,14 @@ namespace
 
 }
 
+void FlightControls::release(Aircraft& airplane, const glm::quat& orientation)
+{
+    if (airplane.pitchAimLocked) airplane.aim = orientation * glm::vec3{0, 0, -1};
+    airplane.pitchAimLocked = false;
+    airplane.keyboardSteering = false;
+    airplane.manualPitch = airplane.manualRoll = airplane.manualYaw = 0.0f;
+}
+
 void FlightControls::update(Aircraft& airplane, const glm::quat& orientation,
                             const PerspectiveCamera& camera, const Input& input,
                             float deltaSeconds, const glm::vec2& mouse, int width, int height) const

@@ -2,5 +2,6 @@
 
 #include <string_view>
 
+inline constexpr std::string_view mainMenuSceneId = "main-menu";
 inline constexpr std::string_view flightSceneId = "flight";
 inline constexpr std::string_view sandboxSceneId = "sandbox";

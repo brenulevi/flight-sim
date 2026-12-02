@@ -57,7 +57,8 @@ void Application::run()
         const float deltaSeconds = static_cast<float>(std::min(now - previousTime, 0.1));
         previousTime = now;
         const auto& input = window_->input();
-        if (scene.capturesCursor())
+        const bool capturesCursor = scene.capturesCursor();
+        if (capturesCursor)
         {
             if (input.key(GLFW_KEY_ESCAPE).pressed)
             {
@@ -74,6 +75,8 @@ void Application::run()
             FrameTrace::Scope timing(FrameTrace::Update);
             scene.update({input, deltaSeconds, static_cast<float>(now - sceneStartTime),
                           window_->cursorCaptured(), inputWidth, inputHeight, *scenes_});
+            if (scene.capturesCursor() != capturesCursor)
+                window_->setCursorCaptured(!capturesCursor);
         }
         {
             FrameTrace::Scope timing(FrameTrace::Render);

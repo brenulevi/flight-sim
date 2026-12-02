@@ -17,22 +17,32 @@ void SceneManager::registerScene(std::string name, Factory factory)
     }
 }
 
-void SceneManager::requestScene(std::string_view name)
+void SceneManager::requestScene(std::string_view name, LoadErrorHandler onLoadError)
 {
     if (!factories_.contains(name)) throw std::invalid_argument("Unknown scene: " + std::string(name));
-    pending_ = name;
+    pending_ = Request{std::string(name), std::move(onLoadError)};
 }
 
 bool SceneManager::applyPendingChange()
 {
     auto requested = std::exchange(pending_, std::nullopt);
-    if (!requested || *requested == activeName_) return false;
-    auto next = factories_.at(*requested)();
-    if (!next) throw std::runtime_error("Scene factory returned null: " + *requested);
+    if (!requested || requested->name == activeName_) return false;
+    std::unique_ptr<Scene> next;
+    try
+    {
+        next = factories_.at(requested->name)();
+        if (!next) throw std::runtime_error("Scene factory returned null: " + requested->name);
+    }
+    catch (const std::exception& error)
+    {
+        if (!requested->onLoadError) throw;
+        requested->onLoadError(error);
+        return false;
+    }
 
     if (active_) active_->onExit();
     active_ = std::move(next);
-    activeName_ = std::move(*requested);
+    activeName_ = std::move(requested->name);
     active_->onEnter();
     return true;
 }

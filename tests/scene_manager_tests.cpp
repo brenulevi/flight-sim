@@ -88,6 +88,12 @@ namespace
                         "Failed scene factory destroyed the previous scene");
                 require(!scenes.applyPendingChange(), "Failed request was retried automatically");
             }
+            std::string loadError;
+            scenes.requestScene("broken", [&](const std::exception& error) { loadError = error.what(); });
+            require(!scenes.applyPendingChange() && loadError == "Load failure",
+                    "Handled factory failure did not report the error");
+            require(scenes.active() == third && scenes.activeName() == "third" && events.size() == count,
+                    "Handled factory failure changed the active scene");
             scenes.clear();
             require(!scenes.active() && scenes.activeName().empty(), "Cleared scene remained active");
             require(events[events.size() - 2] == "third:exit" && events.back() == "third:destroy",

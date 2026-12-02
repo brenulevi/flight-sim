@@ -13,7 +13,7 @@ A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starti
 - **Middle mouse button** designates the aircraft nearest the amber aim ring (screen center in free camera). A lock turns the aim ring and target marker red and shows range, speed, altitude above terrain, and closing speed; positive closing speed means you are getting closer. The lock follows the aircraft offscreen with an edge indicator. Click the locked aircraft again or click empty space to release it. Terrain blocking the view, destruction, or range beyond 8 km clears the lock.
 - Hold **Left mouse button** to fire the forward-mounted gun. Press **R** in flight to reload. Reloading takes two seconds, and a progress bar follows the steering aim ring. Firing is disabled during reload, in free camera, after a crash, or with the cursor released.
 - With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity. The gun panel shows flight time or **TARGET OUT OF GUN RANGE**. The large steering ring controls the flight path, and the gun fires along the aircraft's nose direction.
-- **Esc** releases the mouse. **Left-click** in the window to capture it again.
+- **Esc** opens the pause menu and releases the mouse. Select **Resume** or press **Esc** again to keep flying. Select **Disconnect** to return to the main menu. Offline flight pauses while the menu is open. Multiplayer sessions continue running, and disconnecting as the host ends the session for everyone.
 
 The Hornet-inspired HUD shows heading across the top, airspeed in km/h on the left, and altitude above terrain in meters on the right. The pitch ladder follows the world horizon, and the bank scale below it shows roll. Throttle, vertical speed, angle of attack, and load factor are also displayed. A red aim ring and **STALL** indicate that the critical angle of attack has been exceeded. Aim lower to reduce angle of attack and add power to recover speed.
 
@@ -61,7 +61,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+Launching Mine Flight opens the main menu. Choose **Play offline**, **Host game**, or **Join server** with the mouse or keyboard. Press **F1** during flight to return to the menu.
+
 The executable stays in the build directory. Shaders and textures are copied into the engine and game build directories; their paths are configured at build time, so launching from another working directory also works.
+
+For a relocatable build, configure with `-DMINE_FLIGHT_RUNTIME_ASSET_ROOT=.`. Ship the executables with `engine/shaders` and `game/shaders`, `game/textures`, and `game/audio` from the build directory. Run the client with that bundle as its working directory.
 
 ## Capture an FPS drop
 
@@ -79,7 +83,9 @@ Sort by `frame_ms` and use `impacts`, `sprites`, and `voxels` to locate the hit 
 
 ## Multiplayer
 
-Start a player-hosted game or run a dedicated server without a window:
+Choose **Host game**, enter a UDP port, and select **Start hosting**. On the other machine, choose **Join server**, enter the host's IPv4 address and port, and select **Connect**. While connecting, press **Esc** and select **Disconnect** to return to the main menu. The default port is UDP **42420**.
+
+You can also skip the menu to start a player-hosted game, or run a dedicated server without a window:
 
 ```sh
 ./build/mine-flight --host

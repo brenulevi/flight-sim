@@ -165,6 +165,11 @@ SandboxScene::SandboxScene() : Scene(glm::radians(45.0f), 0.1f, 100.0f)
 
 void SandboxScene::update(const SceneUpdate& frame)
 {
+    if (frame.input.key(GLFW_KEY_F1).pressed)
+    {
+        frame.scenes.requestScene(mainMenuSceneId);
+        return;
+    }
     if (frame.input.key(GLFW_KEY_F2).pressed)
     {
         frame.scenes.requestScene(flightSceneId);

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <random>
 #include <span>
@@ -28,14 +29,22 @@ namespace
     constexpr std::uint32_t localHostId = 1;
     constexpr auto maxAircraft = maxPilots + 1;
     constexpr std::uint32_t aiId = 0xffffffff;
-    constexpr std::uint32_t protocol = 0x4d463034; // MF04
+    constexpr std::uint32_t protocol = 0x4d463035; // MF05
     constexpr std::size_t headerBytes = 13; // protocol, message type and client token
     constexpr std::size_t terrainBatch = (maxPacketSize - headerBytes - 5) / 16;
     constexpr std::size_t terrainPacketsPerSnapshot = 4;
     constexpr std::size_t tracerBatch = (maxPacketSize - headerBytes - 6) / 24;
     static_assert(headerBytes + 17 + maxAircraft * 129 <= maxPacketSize);
     static_assert(headerBytes + 5 + FlightWorld::maxImpactEffects * 41 <= maxPacketSize);
-    enum class Message : std::uint8_t { join = 1, controls, snapshot, leave, damage, terrain, tracers, impacts };
+    constexpr std::size_t feedLimit = 32;
+    enum class Message : std::uint8_t { join = 1, controls, snapshot, leave, damage, terrain, tracers, impacts, feed };
+
+    struct FeedEntry
+    {
+        std::uint32_t sequence;
+        std::uint32_t pilot;
+        FlightFeedKind kind;
+    };
 
     struct Packet
     {
@@ -323,6 +332,8 @@ struct FlightHost::Impl
         std::uint32_t reloadRequest = 0;
         std::uint32_t terrainAck = 0;
         std::array<DamageAck, maxAircraft> damageAcks{};
+        std::uint32_t feedAck = 0;
+        bool destructionReported = false;
     };
 
     FlightWorld& world;
@@ -330,10 +341,49 @@ struct FlightHost::Impl
     std::uint16_t port;
     bool localPilot;
     std::map<std::uint32_t, Peer> peers;
+    FlightFeedSink feed;
+    std::deque<FeedEntry> feedEntries;
+    std::uint32_t feedSequence = 0;
+    bool localDestructionReported = false;
     std::uint32_t nextId = localHostId + 1;
     std::uint32_t localGeneration = 0;
     std::uint32_t snapshotSequence = 0;
     float broadcastIn = 0;
+
+    void report(FlightFeedKind kind, std::uint32_t pilot)
+    {
+        if (feedEntries.size() == feedLimit) feedEntries.pop_front();
+        feedEntries.push_back({++feedSequence, pilot, kind});
+        if (feed) feed({kind, pilot, pilot == localHostId});
+    }
+
+    void reportDestructions()
+    {
+        const auto check = [this](std::uint32_t id, const AircraftInstance& aircraft, bool& reported) {
+            const bool destroyed = aircraft.state().crashed;
+            if (destroyed && !reported) report(FlightFeedKind::destroyed, id);
+            reported = destroyed;
+        };
+        if (localPilot) check(localHostId, world.aircraft(), localDestructionReported);
+        for (auto& [id, peer] : peers) check(id, *peer.aircraft, peer.destructionReported);
+    }
+
+    void sendFeed(const Peer& peer) const
+    {
+        const auto first = std::ranges::find_if(feedEntries, [&](const auto& entry) {
+            return newer(entry.sequence, peer.feedAck);
+        });
+        if (first == feedEntries.end()) return;
+        Packet packet{Message::feed, peer.token};
+        packet.byte(static_cast<std::uint8_t>(feedEntries.end() - first));
+        for (auto entry = first; entry != feedEntries.end(); ++entry)
+        {
+            packet.integer(entry->sequence);
+            packet.integer(entry->pilot);
+            packet.byte(static_cast<std::uint8_t>(entry->kind));
+        }
+        packet.send(socket, peer.endpoint);
+    }
 
     void receive(UdpEndpoint from, Reader packet, Clock::time_point now)
     {
@@ -360,7 +410,9 @@ struct FlightHost::Impl
             while (std::ranges::any_of(peers, [&](const auto& entry) { return entry.second.slot == slot; })) ++slot;
             const auto id = nextId++;
             auto& pilot = world.addPeerAircraft(id, slot);
-            peers.emplace(id, Peer{from, token, &pilot, slot, now});
+            auto& joined = peers.emplace(id, Peer{from, token, &pilot, slot, now}).first->second;
+            joined.feedAck = feedSequence;
+            report(FlightFeedKind::connected, id);
             return;
         }
 
@@ -368,6 +420,7 @@ struct FlightHost::Impl
         auto& pilot = peer->second;
         if (type == Message::leave && packet.finished())
         {
+            report(FlightFeedKind::disconnected, peer->first);
             world.removePeerAircraft(peer->first);
             peers.erase(peer);
             return;
@@ -384,6 +437,7 @@ struct FlightHost::Impl
         const auto flags = packet.byte();
         const auto reloadRequest = packet.integer();
         const auto terrainAck = packet.integer();
+        const auto feedAck = packet.integer();
         const auto ackCount = packet.byte();
         if (ackCount > maxAircraft) return;
         std::array<DamageAck, maxAircraft> damageAcks{};
@@ -399,11 +453,13 @@ struct FlightHost::Impl
         pilot.damageAcks = damageAcks;
         if (terrainAck <= world.terrain().recordedEdits().size())
             pilot.terrainAck = std::max(pilot.terrainAck, terrainAck);
+        if (newer(feedAck, pilot.feedAck) && !newer(feedAck, feedSequence)) pilot.feedAck = feedAck;
         if (generation != pilot.generation) return;
         auto& state = pilot.aircraft->state();
         if ((flags & 2) && state.crashed && now >= pilot.nextReset)
         {
             world.resetPeerAircraft(peer->first);
+            pilot.destructionReported = false;
             ++pilot.generation;
             pilot.nextReset = now + resetInterval;
             return;
@@ -500,8 +556,8 @@ struct FlightHost::Impl
 
 };
 
-FlightHost::FlightHost(FlightWorld& world, std::uint16_t port, bool localPilot)
-    : impl_(new Impl{world, UdpSocket{port}, port, localPilot, {}})
+FlightHost::FlightHost(FlightWorld& world, std::uint16_t port, bool localPilot, FlightFeedSink feed)
+    : impl_(new Impl{world, UdpSocket{port}, port, localPilot, {}, std::move(feed)})
 {
     impl_->port = impl_->socket.localPort();
     world.spawnAiAircraft();
@@ -511,11 +567,13 @@ FlightHost::~FlightHost() = default;
 
 void FlightHost::receive()
 {
+    impl_->reportDestructions();
     const auto now = Clock::now();
     std::erase_if(impl_->peers, [&](const auto& entry) {
         const auto silence = now - entry.second.heard;
         if (silence >= triggerTimeout) impl_->world.peerWeapons(entry.first).setTrigger(false);
         if (silence < connectionTimeout) return false;
+        impl_->report(FlightFeedKind::disconnected, entry.first);
         impl_->world.removePeerAircraft(entry.first);
         return true;
     });
@@ -531,6 +589,7 @@ void FlightHost::receive()
 
 void FlightHost::broadcast(float seconds)
 {
+    impl_->reportDestructions();
     if (!due(impl_->broadcastIn, seconds, snapshotInterval)) return;
     if (impl_->peers.empty())
     {
@@ -562,6 +621,7 @@ void FlightHost::broadcast(float seconds)
             writePilot(packet, pilotId, pilot.generation, impl_->world, *pilot.aircraft, &impl_->world.peerWeapons(pilotId));
         writePilot(packet, aiId, 0, impl_->world, ai, nullptr);
         packet.send(impl_->socket, peer.endpoint);
+        impl_->sendFeed(peer);
 
         if (impl_->localPilot) impl_->sendDamage(peer, localHostId, impl_->localGeneration, impl_->world.aircraft());
         for (const auto& [pilotId, pilot] : impl_->peers)
@@ -577,7 +637,9 @@ void FlightHost::broadcast(float seconds)
 void FlightHost::resetLocalPilot()
 {
     if (!impl_->world.aircraft().state().crashed) return;
+    impl_->reportDestructions();
     impl_->world.resetAircraft();
+    impl_->localDestructionReported = false;
     ++impl_->localGeneration;
 }
 
@@ -596,6 +658,7 @@ struct FlightClient::Impl
     UdpSocket socket{0};
     UdpEndpoint server;
     std::string address;
+    FlightFeedSink feed;
     std::array<std::uint32_t, 2> token = connectionToken();
     Clock::time_point heard{};
     std::map<std::uint32_t, Replica> replicas;
@@ -611,6 +674,7 @@ struct FlightClient::Impl
     std::uint32_t tracerSequence = 0;
     std::uint16_t tracerParts = 0;
     std::uint32_t impactSequence = 0;
+    std::optional<std::uint32_t> feedSequence;
 
     bool receive(Reader packet, Clock::time_point now)
     {
@@ -694,8 +758,31 @@ struct FlightClient::Impl
         case Message::impacts:
             receiveImpacts(packet);
             break;
+        case Message::feed:
+            receiveFeed(packet);
+            break;
         default:
             break;
+        }
+    }
+
+    void receiveFeed(Reader packet)
+    {
+        const auto count = packet.byte();
+        if (count > feedLimit) return;
+        std::array<FeedEntry, feedLimit> entries;
+        const auto batch = std::span{entries}.first(count);
+        for (auto& entry : batch)
+        {
+            entry = {packet.integer(), packet.integer(), static_cast<FlightFeedKind>(packet.byte())};
+            if (entry.pilot == 0 || entry.kind > FlightFeedKind::destroyed) return;
+        }
+        if (!packet.finished()) return;
+        for (const auto& entry : batch)
+        {
+            if (feedSequence && !newer(entry.sequence, *feedSequence)) continue;
+            feedSequence = entry.sequence;
+            if (feed) feed({entry.kind, entry.pilot, entry.pilot == localId});
         }
     }
 
@@ -770,6 +857,7 @@ struct FlightClient::Impl
 
     void reconnect()
     {
+        if (feed) feed({FlightFeedKind::disconnected, localId, true});
         for (const auto& [id, replica] : replicas)
             if (id != localId) world.removePeerAircraft(id);
         world.aircraft().resetReplica();
@@ -785,11 +873,12 @@ struct FlightClient::Impl
         terrainApplied = terrainLatest = 0;
         tracerSequence = impactSequence = 0;
         tracerParts = 0;
+        feedSequence.reset();
     }
 };
 
-FlightClient::FlightClient(FlightWorld& world, std::string_view address, std::uint16_t port)
-    : impl_(new Impl{world, UdpSocket{0}, UdpEndpoint::parse(address, port), std::string{address}})
+FlightClient::FlightClient(FlightWorld& world, std::string_view address, std::uint16_t port, FlightFeedSink feed)
+    : impl_(new Impl{world, UdpSocket{0}, UdpEndpoint::parse(address, port), std::string{address}, std::move(feed)})
 {
 }
 
@@ -835,6 +924,7 @@ void FlightClient::sendControls(float seconds)
         packet.byte((state.keyboardSteering ? 1 : 0) | (impl_->reset ? 2 : 0) | (impl_->trigger ? 4 : 0));
         packet.integer(impl_->reloadRequest);
         packet.integer(impl_->terrainApplied);
+        packet.integer(impl_->feedSequence.value_or(0));
         const auto ackCount = std::ranges::count_if(impl_->replicas, [](const auto& entry) {
             return entry.second.appliedDamage != 0;
         });

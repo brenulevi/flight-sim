@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.28)
 project(MineFlight LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(MINE_FLIGHT_RUNTIME_ASSET_ROOT "${PROJECT_BINARY_DIR}" CACHE STRING
+    "Root containing engine and game assets at runtime")
 
 if(MSVC)
     set(MINE_FLIGHT_DEBUG_OPTIMIZATION "$<$<CONFIG:Debug>:/O2;/Ob2>")

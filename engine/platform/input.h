@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <string>
+#include <string_view>
 
 #include <GLFW/glfw3.h>
 #include <glm/vec2.hpp>
@@ -21,6 +23,8 @@ public:
     glm::dvec2 cursorPosition() const;
     glm::dvec2 cursorDelta() const;
     glm::dvec2 scrollDelta() const;
+    std::u32string_view text() const { return text_; }
+    std::string_view clipboardText() const;
 
 private:
     friend class Window;
@@ -44,5 +48,7 @@ private:
 
     State frame_;
     State pending_;
+    std::u32string text_;
+    std::u32string pendingText_;
     bool cursorPositionValid_ = true;
 };

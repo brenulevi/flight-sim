@@ -1,6 +1,9 @@
 #pragma once
 
+#include <deque>
+
 #include "scene/scene.h"
+#include "flight_pause_menu.h"
 #include "net/flight_session.h"
 #include "flight/flight_world.h"
 #include "flight/flight_audio.h"
@@ -19,12 +22,24 @@ public:
     void onExit() noexcept override;
     void update(const SceneUpdate& frame) override;
     std::string status() const override;
-    bool capturesCursor() const override { return true; }
+    bool capturesCursor() const override { return !pauseMenu_.open(); }
 
 private:
     void updateSun();
+    void updatePilotControls(const SceneUpdate& frame);
+    void addFeedEvent(FlightFeedEvent event);
+    void buildFeed(UiCanvas& canvas, const RenderView& view) const;
+    void buildConnectionStatus(UiCanvas& canvas, const RenderView& view) const;
+
+    struct FeedLine
+    {
+        std::string text;
+        glm::vec3 color;
+        float remaining;
+    };
 
     FlightWorld world_;
+    std::deque<FeedLine> feed_;
     std::optional<FlightAudio> audio_;
     std::optional<FlightHost> host_;
     std::optional<FlightClient> client_;
@@ -34,6 +49,8 @@ private:
     FlightTargeting targeting_;
     FlightTargetHud targetHud_;
     FlightWeaponHud weaponHud_;
+    FlightPauseMenu pauseMenu_;
     entt::entity sun_ = entt::null;
+    float disconnectedSeconds_ = 0.0f;
     bool showWireframe_ = false;
 };

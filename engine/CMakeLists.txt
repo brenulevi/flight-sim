@@ -38,7 +38,7 @@ target_include_directories(engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(engine SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/vendor/stb")
 target_compile_definitions(engine PUBLIC
     GLFW_INCLUDE_NONE
-    ENGINE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
+    ENGINE_SHADER_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/engine/shaders"
 )
 target_link_libraries(engine
     PUBLIC glfw glad glm::glm EnTT::EnTT

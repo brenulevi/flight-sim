@@ -57,6 +57,10 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
         voxelDebris_.emplace();
         emitter_ = entities_.create();
         entities_.emplace<ParticleEmitter>(emitter_, voxelDebris_->system());
+        engineSmoke_ = std::make_shared<ParticleSystem>(256);
+        smokeEmitter_ = entities_.create();
+        entities_.emplace<ParticleEmitter>(smokeEmitter_, engineSmoke_);
+        smokeRandom_.seed(entt::to_integral(entity_) + 1u);
     }
     if (simulated)
     {
@@ -69,6 +73,7 @@ AircraftInstance::~AircraftInstance()
 {
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     if (emitter_ != entt::null) entities_.destroy(emitter_);
+    if (smokeEmitter_ != entt::null) entities_.destroy(smokeEmitter_);
     for (const auto surface : surfaces_) entities_.destroy(surface);
     for (const auto wing : wings_) entities_.destroy(wing);
     entities_.destroy(entity_);
@@ -91,6 +96,9 @@ void AircraftInstance::setReplicaPose(const BodyState& body)
 void AircraftInstance::restoreStructure()
 {
     if (voxelDebris_) voxelDebris_->clear();
+    if (engineSmoke_) engineSmoke_->clear();
+    previousSmokeOrigin_.reset();
+    smokeCredit_ = 0;
     structure_.reset();
     const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
     for (std::size_t i=0; i<parts.size(); ++i)
@@ -107,6 +115,55 @@ void AircraftInstance::restoreStructure()
 }
 
 void AircraftInstance::resetReplica() { restoreStructure(); }
+
+void AircraftInstance::updateEffects(float seconds)
+{
+    if (voxelDebris_) voxelDebris_->step(seconds, terrain_);
+    if (!engineSmoke_ || seconds <= 0) return;
+    if (!engineSmoke_->particles().empty()) engineSmoke_->update(seconds);
+
+    constexpr float smokeThreshold = 0.60f;
+    const auto& aircraft = state();
+    const float severity = std::clamp(1.0f - aircraft.integrity.engine / smokeThreshold, 0.0f, 1.0f);
+    if (!(severity > 0) || aircraft.obliterated || !entities_.get<MeshRenderer>(entity_).visible)
+    {
+        smokeCredit_ = 0;
+        previousSmokeOrigin_.reset();
+        return;
+    }
+
+    const auto* replica = entities_.try_get<ReplicatedFlightPose>(entity_);
+    const auto body = replica ? replica->body : physics_.bodyState(entity_);
+    const auto& pose = body.transform;
+    const auto origin = pose.position + pose.rotation * glm::vec3{0, 0.52f, -3.15f};
+    const float rate = 64.0f * severity;
+    smokeCredit_ += rate * std::min(seconds, 0.1f);
+    const auto previous = previousSmokeOrigin_.value_or(origin - body.linearVelocity * seconds);
+    previousSmokeOrigin_ = origin;
+    std::uniform_real_distribution<float> variation(0.0f, 1.0f);
+    while (smokeCredit_ >= 1.0f)
+    {
+        smokeCredit_ -= 1.0f;
+        // Spread puffs along the engine's path between frames.
+        const float timeAgo = smokeCredit_ / rate;
+        const float drift = 2.0f * variation(smokeRandom_) - 1.0f;
+        const float shade = std::lerp(0.42f, 0.13f, severity);
+        ParticleSpawn puff;
+        puff.position = glm::mix(origin, previous, timeAgo / seconds);
+        puff.velocity = body.linearVelocity * 0.12f + pose.rotation * glm::vec3{drift, 0.9f, 2.0f};
+        puff.position += puff.velocity * timeAgo;
+        puff.acceleration = {0, 1.4f, 0};
+        puff.color = {shade, shade, shade, std::lerp(0.28f, 0.78f, severity)};
+        puff.radius = (0.45f + 0.30f * severity) * (0.8f + 0.4f * variation(smokeRandom_));
+        puff.endRadius = std::lerp(1.3f, 3.1f, severity);
+        puff.lifetime = std::lerp(1.3f, 2.7f, severity);
+        puff.drag = 0.55f;
+        puff.fadeIn = 0.06f;
+        puff.seed = 91.0f * variation(smokeRandom_);
+        puff.shape = ParticleShape::Cloud;
+        engineSmoke_->emit(puff);
+    }
+}
 
 std::span<const std::uint8_t> AircraftInstance::damageMask() const
 {

@@ -5,6 +5,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include "flight_math.h"
+#include "flight_controls.h"
 #include "flight_model.h"
 #include "terrain/terrain.h"
 
@@ -54,10 +55,7 @@ void FlightCamera::toggle(Aircraft& aircraft, const Transform& pose)
     if (flying_) resetChase(pose.rotation * aircraftNose);
     else
     {
-        if (aircraft.pitchAimLocked) aircraft.aim = pose.rotation * aircraftNose;
-        aircraft.pitchAimLocked = false;
-        aircraft.keyboardSteering = false;
-        aircraft.manualPitch = aircraft.manualRoll = aircraft.manualYaw = 0;
+        FlightControls::release(aircraft, pose.rotation);
         position_ = camera_.position();
         const auto direction = glm::transpose(glm::mat3(camera_.view())) * aircraftNose;
         yaw_ = std::atan2(direction.x, -direction.z);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -10,10 +11,21 @@ class FlightWorld;
 inline constexpr std::uint16_t flightDefaultPort = 42420;
 std::uint16_t parseFlightPort(std::string_view value);
 
+enum class FlightFeedKind : std::uint8_t { connected, disconnected, destroyed };
+
+struct FlightFeedEvent
+{
+    FlightFeedKind kind;
+    std::uint32_t pilot;
+    bool local;
+};
+
+using FlightFeedSink = std::function<void(FlightFeedEvent)>;
+
 class FlightHost
 {
 public:
-    FlightHost(FlightWorld& world, std::uint16_t port, bool localPilot);
+    FlightHost(FlightWorld& world, std::uint16_t port, bool localPilot, FlightFeedSink feed = {});
     ~FlightHost();
 
     void receive();
@@ -30,7 +42,7 @@ private:
 class FlightClient
 {
 public:
-    FlightClient(FlightWorld& world, std::string_view address, std::uint16_t port);
+    FlightClient(FlightWorld& world, std::string_view address, std::uint16_t port, FlightFeedSink feed = {});
     ~FlightClient();
 
     // Returns true when the local pilot first spawns or resets.

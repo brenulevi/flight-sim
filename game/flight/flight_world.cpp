@@ -174,8 +174,8 @@ void FlightWorld::update(float deltaSeconds)
     {
         weapons_.stepEffects(deltaSeconds);
         particles_.step(deltaSeconds, terrain_);
-        aircraft().updateVoxelDebris(deltaSeconds);
-        for (auto& [id, peer] : peers_) peer.aircraft->updateVoxelDebris(deltaSeconds);
+        aircraft().updateEffects(deltaSeconds);
+        for (auto& [id, peer] : peers_) peer.aircraft->updateEffects(deltaSeconds);
         return;
     }
     collision_.update();
@@ -297,7 +297,7 @@ void FlightWorld::update(float deltaSeconds)
     {
         pilot.aircraft.commitDamage();
         if (const auto impact = pilot.crashes.update(deltaSeconds)) recordImpactEffect(FlightImpactKind::crash, *impact);
-        pilot.aircraft.updateVoxelDebris(deltaSeconds);
+        pilot.aircraft.updateEffects(deltaSeconds);
         pilot.aircraft.animate();
     }
 }

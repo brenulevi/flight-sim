@@ -50,6 +50,9 @@ Input::Input(GLFWwindow* window)
     glfwSetKeyCallback(window, [](GLFWwindow* handle, int key, int, int action, int) {
         recordButton(windowInput(handle).pending_.keys, key, action);
     });
+    glfwSetCharCallback(window, [](GLFWwindow* handle, unsigned int codepoint) {
+        windowInput(handle).pendingText_.push_back(static_cast<char32_t>(codepoint));
+    });
     glfwSetMouseButtonCallback(window, [](GLFWwindow* handle, int button, int action, int) {
         recordButton(windowInput(handle).pending_.mouseButtons, button, action);
     });
@@ -92,10 +95,18 @@ glm::dvec2 Input::scrollDelta() const
     return frame_.scrollDelta;
 }
 
+std::string_view Input::clipboardText() const
+{
+    if (const auto* text = glfwGetClipboardString(nullptr)) return text;
+    return {};
+}
+
 void Input::update()
 {
     // Publish one snapshot after GLFW finishes delivering the event batch.
     frame_ = pending_;
+    text_.swap(pendingText_);
+    pendingText_.clear();
     for (auto& key : pending_.keys)
     {
         key.pressed = false;

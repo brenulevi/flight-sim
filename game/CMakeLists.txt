@@ -1,5 +1,7 @@
 add_library(mine-flight-game STATIC
+    scenes/flight_pause_menu.cpp
     scenes/flight_scene.cpp
+    scenes/main_menu_scene.cpp
     scenes/sandbox_scene.cpp
     flight/aircraft_instance.cpp
     flight/aircraft_autopilot.cpp
@@ -31,9 +33,9 @@ add_library(mine-flight-game STATIC
 target_include_directories(mine-flight-game PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(mine-flight-game PUBLIC engine Threads::Threads PRIVATE engine-net engine-audio)
 target_compile_definitions(mine-flight-game PRIVATE
-    MINE_FLIGHT_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    MINE_FLIGHT_AUDIO_DIR="${CMAKE_CURRENT_BINARY_DIR}/audio"
-    MINE_FLIGHT_TEXTURE_DIR="${CMAKE_CURRENT_BINARY_DIR}/textures"
+    MINE_FLIGHT_SHADER_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/shaders"
+    MINE_FLIGHT_AUDIO_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/audio"
+    MINE_FLIGHT_TEXTURE_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/textures"
 )
 
 add_executable(mine-flight game.cpp)
