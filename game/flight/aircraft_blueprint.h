@@ -1,42 +1,95 @@
 #pragma once
 
-#include <array>
 #include <filesystem>
+#include <functional>
+#include <optional>
+#include <vector>
 #include "aircraft_layout.h"
 #include "voxel/voxel_grid.h"
 
+// An editable aircraft design: one voxel lattice plus components.
+//
+// Every voxel has a block type and color (see aircraft_layout.h) and belongs to group 0
+// (the fixed airframe) or to control group k (layout().controls[k - 1]). Mounts refer to
+// lattice cells. The physical properties are derived from this data by AircraftAnalysis.
 class AircraftBlueprint
 {
 public:
-    AircraftBlueprint();
-    static AircraftBlueprint blank();
+    static constexpr float cellSize = 0.1f;
+    static constexpr glm::ivec3 size{160, 64, 160};
+    static constexpr glm::vec3 origin{-8.0f, -3.0f, -8.0f};
 
-    static const std::array<VoxelGrid, AircraftLayout::partCount>& stockParts();
-    const VoxelGrid& part(std::size_t index) const { return parts_.at(index); }
-    const VoxelGrid& wing(std::size_t side) const { return part(side + 1); }
+    // A compact copy of the whole design for undo and comparisons.
+    struct Snapshot
+    {
+        std::vector<std::uint32_t> cells;
+        std::vector<std::uint16_t> values; // voxel | group << 8
+        AircraftLayout layout;
+        bool stock = false;
+        bool operator==(const Snapshot&) const = default;
+    };
+
+    AircraftBlueprint(); // The stock airplane.
+    static AircraftBlueprint blank();
+    static const AircraftBlueprint& stock();
+    bool isStock() const { return stock_; }
+
+    bool inBounds(glm::ivec3 cell) const;
+    glm::vec3 center(glm::ivec3 cell) const { return voxels_.center(cell); }
+    glm::ivec3 cellAt(glm::vec3 point) const;
+    std::uint8_t voxel(glm::ivec3 cell) const { return voxels_.get(cell); }
+    std::uint8_t group(glm::ivec3 cell) const { return groups_.get(cell); }
+    std::size_t count() const;
+    // Inclusive bounds of the occupied cells.
+    std::optional<std::pair<glm::ivec3, glm::ivec3>> bounds() const;
+    void forEachVoxel(const std::function<void(glm::ivec3 cell, std::uint8_t voxel, std::uint8_t group)>& visit) const;
+    std::optional<VoxelHit> trace(glm::vec3 start, glm::vec3 end) const;
+
+    // A zero voxel erases the cell and any mount on it. Returns whether anything changed.
+    bool setVoxel(glm::ivec3 cell, std::uint8_t voxel, std::uint8_t group = 0);
+    bool setGroup(glm::ivec3 cell, std::uint8_t group);
+
+    // Part 0 is the fixed airframe and part k is control group k - 1. Grids are cropped to
+    // their voxels and share the lattice spacing; an empty part has an empty 1-cell grid.
+    std::size_t partCount() const { return 1 + layout_.controls.size(); }
+    VoxelGrid part(std::size_t index) const;
+
     const AircraftLayout& layout() const { return layout_; }
-    glm::ivec3 cellAt(std::size_t part, glm::vec3 position) const;
-    glm::vec3 mountPoint(AircraftAttachment attachment) const;
-    bool canSetPartVoxel(std::size_t part, glm::ivec3 cell, std::uint8_t material) const;
-    bool setPartVoxel(std::size_t part, glm::ivec3 cell, std::uint8_t material);
-    bool moveVoxel(AircraftAttachment source, std::size_t destination);
-    bool assignBox(AircraftAttachment first, AircraftAttachment last, std::size_t destination);
-    bool setSeat(AircraftAttachment attachment);
-    bool setEngine(AircraftAttachment attachment, glm::vec3 direction);
-    bool reverseEngineThrust();
-    void setEngineKind(EngineKind kind) { layout_.engineKind = kind; }
-    bool setGear(std::size_t wheel, AircraftAttachment attachment);
-    std::optional<glm::vec3> wheelHub(std::size_t wheel) const;
-    bool toggleGearSteering(std::size_t wheel);
-    bool setHinge(std::size_t control, ControlHinge hinge);
-    bool reverseHinge(std::size_t control);
-    bool flightReady() const;
+    bool setSeat(glm::ivec3 cell);
+    std::optional<std::size_t> addControl(std::string name = {});
+    bool removeControl(std::size_t index); // Its voxels return to the airframe.
+    ControlGroup& control(std::size_t index);
+    bool addEngine(const EngineMount& engine);
+    bool removeEngine(std::size_t index);
+    EngineMount& engine(std::size_t index);
+    bool addWheel(const WheelMount& wheel);
+    bool removeWheel(std::size_t index);
+    WheelMount& wheel(std::size_t index);
+    std::optional<glm::vec3> wheelHub(std::size_t index) const;
+    // Mounts must sit on fixed airframe voxels.
+    bool mountable(glm::ivec3 cell) const;
+    // A mount between two mirrored centerline voxels sits on the symmetry plane.
+    glm::vec3 mountPosition(glm::ivec3 cell) const;
+
+    Snapshot snapshot() const;
+    void restore(const Snapshot& snapshot);
+
     void save(const std::filesystem::path& path) const;
+    // Reads the current format and every earlier MINEFLIGHT format.
     static AircraftBlueprint load(const std::filesystem::path& path);
 
 private:
-    bool inBounds(AircraftAttachment attachment) const;
-    bool canPlace(std::size_t part, glm::ivec3 cell, std::optional<std::size_t> ignoredPart) const;
-    std::array<VoxelGrid, AircraftLayout::partCount> parts_;
+    struct Empty {};
+    explicit AircraftBlueprint(Empty);
+    void include(glm::ivec3 cell);
+    void dropMounts(glm::ivec3 cell);
+    static AircraftBlueprint fromParts(const std::array<VoxelGrid, 7>& parts);
+    static AircraftBlueprint loadLegacy(std::istream& file, const std::string& header);
+
+    VoxelGrid voxels_;
+    VoxelGrid groups_;
     AircraftLayout layout_;
+    glm::ivec3 low_{size};
+    glm::ivec3 high_{-1};
+    bool stock_ = false;
 };

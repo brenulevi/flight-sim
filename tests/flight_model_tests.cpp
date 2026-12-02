@@ -63,7 +63,6 @@ namespace
         Aircraft aircraft;
         structure.updateAircraft(aircraft);
         physics.attachCompound(entity, structure.colliders(), Aircraft::mass, {.damping = 0});
-        aircraft.aerodynamicReferenceCenter = physics.bodyState(entity).centerOfMass;
         for (const float side : {1.0f, -1.0f, 0.0f})
         {
             physics.resetBody(entity, start, {0, 0, -55}, glm::vec3{0});
@@ -120,7 +119,6 @@ namespace
             Aircraft aircraft;
             structure.updateAircraft(aircraft);
             physics.resetBody(entity, start, {0, 0, -55}, glm::vec3{0});
-            aircraft.aerodynamicReferenceCenter = physics.bodyState(entity).centerOfMass;
             const float targetAngle = glm::radians(climb ? 8.0f : 5.0f);
             const float offset = std::sin(targetAngle);
             aircraft.aim = {climb ? 0.0f : offset, climb ? offset : 0.0f, -std::cos(targetAngle)};

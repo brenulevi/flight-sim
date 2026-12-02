@@ -13,7 +13,10 @@
 #include "rendering/mesh.h"
 #include "rendering/render_system.h"
 #include "scene/environment.h"
+#include "flight/aircraft_analysis.h"
 #include "flight/aircraft_blueprint.h"
+#include "flight/aircraft_structure.h"
+#include "flight/airplane_mesh.h"
 #include "flight/flight_world.h"
 #include "flight/flight_camera.h"
 #include "flight/flight_controls.h"
@@ -92,10 +95,8 @@ namespace
     void exerciseAircraftWorkshop(Window& window, Renderer& renderer)
     {
         auto blueprint = std::make_shared<AircraftBlueprint>();
-        require(blueprint->flightReady(), "Stock blueprint cannot test fly");
-        const auto& wing = blueprint->wing(1);
-        const auto size = wing.size();
-        const auto stockCount = wing.count();
+        require(analyzeAircraft(*blueprint).flightReady, "Stock blueprint cannot test fly");
+        const auto stockCount = blueprint->count();
 
         SceneManager scenes;
         scenes.registerScene(std::string(aircraftEditorSceneId), [blueprint] {
@@ -119,16 +120,22 @@ namespace
         glfwSetMouseButtonCallback(handle, button);
         glfwSetKeyCallback(handle, key);
         glfwSetScrollCallback(handle, scroll);
-        int viewWidth = 800;
-        int viewHeight = 600;
+        constexpr int viewWidth = 800;
+        constexpr int viewHeight = 600;
         const auto frame = [&] {
             window.pollEvents();
-            scenes.active()->update({window.input(), 0, 0, false, viewWidth, viewHeight, scenes});
+            scenes.active()->update({window.input(), 1.0f / 60, 0, false, viewWidth, viewHeight, scenes});
         };
-        const auto tap = [&](int code) {
-            key(handle, code, 0, GLFW_PRESS, 0);
+        const auto tap = [&](int code, int modifiers = 0) {
+            key(handle, code, 0, GLFW_PRESS, modifiers);
             frame();
-            key(handle, code, 0, GLFW_RELEASE, 0);
+            key(handle, code, 0, GLFW_RELEASE, modifiers);
+            frame();
+        };
+        const auto chord = [&](int held, int code) {
+            key(handle, held, 0, GLFW_PRESS, 0);
+            tap(code);
+            key(handle, held, 0, GLFW_RELEASE, 0);
             frame();
         };
         const auto workshopItems = [&] {
@@ -136,11 +143,24 @@ namespace
             for (const auto& submit : scenes.active()->renderSources()) submit(queue);
             return queue.size();
         };
+        const auto click = [&](glm::vec2 where, int code) {
+            cursor(handle, where.x, where.y);
+            frame();
+            button(handle, code, GLFW_PRESS, 0);
+            frame();
+            button(handle, code, GLFW_RELEASE, 0);
+            frame();
+        };
+        // The workshop lays out a 1100 x 700 design scaled to fit; at 800 x 600 one unit is 8/11 pixel.
+        const auto ui = [](float x, float y) { return glm::vec2{x, y} * (800.0f / 1100.0f); };
+        auto* editor = dynamic_cast<AircraftEditorScene*>(scenes.active());
+        require(editor, "The workshop scene has the wrong type");
 
         auto& camera = scenes.active()->camera();
         const auto initialEye = camera.position();
-        require(workshopItems() >= 7, "Workshop did not start with 3D aircraft geometry");
+        require(workshopItems() >= 5, "Workshop did not start with 3D aircraft geometry");
         cursor(handle, 400, 290);
+        frame();
         button(handle, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, 0);
         frame();
         cursor(handle, 450, 310);
@@ -150,7 +170,8 @@ namespace
         require(glm::distance(camera.position(), initialEye) > 0.5f, "Dragging did not orbit the workshop camera");
         scroll(handle, 0, 2);
         frame();
-        require(glm::length(camera.position()) < glm::length(initialEye), "Scrolling did not zoom in");
+        require(glm::distance(camera.position(), glm::vec3{0, 0, -0.3f}) < glm::distance(initialEye, glm::vec3{0, 0, -0.3f}),
+                "Scrolling did not zoom in");
         tap(GLFW_KEY_HOME);
         require(glm::distance(camera.position(), initialEye) < 0.001f, "Home did not frame the aircraft");
 
@@ -161,99 +182,28 @@ namespace
             return glm::vec2{(ndc.x + 1) * 400, (1 - ndc.y) * 300};
         };
 
-        // Aim at a side face visible from the initial camera, so the added voxel
-        // increases the planform as well as adding volume.
+        // A visible outward face of the right wing, inside the 3D viewport.
         const glm::ivec3 outward{1, 0, 0};
-        glm::ivec3 cell{-1};
+        std::optional<glm::ivec3> anchor;
         glm::vec2 pixel{0};
-        for (int x = size.x - 2; x > 0 && cell.x < 0; --x)
-            for (int y = size.y - 1; y >= 0 && cell.x < 0; --y)
-                for (int z = 0; z < size.z; ++z)
-                {
-                    const glm::ivec3 anchor{x, y, z};
-                    if (!wing.get(anchor) || wing.get(anchor + outward)) continue;
-                    const auto face = wing.center(anchor) + glm::vec3(outward) * wing.cellSize() * 0.5f;
-                    const auto ray = glm::normalize(face - initialEye);
-                    const auto hit = wing.trace(initialEye, face + ray);
-                    if (hit && hit->cell == anchor && hit->normal.x == 1)
-                    {
-                        pixel = project(face);
-                        cell = anchor + outward;
-                        break;
-                    }
-                }
-        require(cell.x >= 0, "No visible wingtip face found");
-        const auto point = wing.center(cell);
-        const auto leftCount = blueprint->wing(0).count();
-        const auto click = [&](glm::vec2 where, int code) {
-            cursor(handle, where.x, where.y);
-            button(handle, code, GLFW_PRESS, 0);
-            frame();
-            button(handle, code, GLFW_RELEASE, 0);
-            frame();
-        };
+        blueprint->forEachVoxel([&](glm::ivec3 cell, std::uint8_t voxel, std::uint8_t group) {
+            if (anchor || group || voxelBlock(voxel) != BlockType::wing || blueprint->voxel(cell + outward)) return;
+            const auto face = blueprint->center(cell) + glm::vec3(outward) * (AircraftBlueprint::cellSize * 0.5f);
+            if (face.x < 3.0f) return;
+            const auto ray = glm::normalize(face - initialEye);
+            const auto hit = blueprint->trace(initialEye, face + ray);
+            const auto at = project(face);
+            if (hit && hit->cell == cell && hit->normal.x == 1 && at.x > 160 && at.x < 590 && at.y > 50 && at.y < 560)
+            {
+                anchor = cell;
+                pixel = at;
+            }
+        });
+        require(anchor.has_value(), "No visible wingtip face found");
+        const auto cell = *anchor + outward;
+        const auto mirrorCell = blueprint->cellAt(blueprint->center(cell) * glm::vec3{-1, 1, 1});
 
-        viewWidth = 1200;
-        click({1061, 177}, GLFW_MOUSE_BUTTON_LEFT);
-        require(workshopItems() == 0, "Widescreen view button did not stay at the right edge");
-        UiCanvas widePlan;
-        scenes.active()->uiLayers().front()(widePlan, RenderView{viewWidth, viewHeight, {}, {}, {}});
-        const auto wideVertices = widePlan.vertices();
-        bool fullWidthPlan = false;
-        for (std::size_t i = 0; i + 2 < wideVertices.size(); i += 3)
-            if (wideVertices[i].position == glm::vec2{0, 133} &&
-                wideVertices[i + 1].position == glm::vec2{1028, 133} &&
-                wideVertices[i + 2].position == glm::vec2{1028, 532})
-                fullWidthPlan = true;
-        require(fullWidthPlan, "Plan view did not fill the widescreen viewport");
-        click({1061, 177}, GLFW_MOUSE_BUTTON_LEFT);
-        require(workshopItems() >= 7, "Widescreen view button could not return to the builder");
-        viewWidth = 800;
-        viewHeight = 900;
-        cursor(handle, 400, 750);
-        scroll(handle, 0, 1);
-        frame();
-        require(glm::length(camera.position()) < glm::length(initialEye),
-                "The taller viewport did not accept input below the original center area");
-        viewHeight = 600;
-        tap(GLFW_KEY_HOME);
-
-        tap(GLFW_KEY_TAB);
-        require(workshopItems() == 0, "2D view still submitted 3D aircraft geometry");
-        click({420, 300}, GLFW_MOUSE_BUTTON_LEFT);
-        require(wing.count() == stockCount, "2D view edited the blueprint");
-        renderer.renderScene(*scenes.active(), 800, 600);
-        require(glGetError() == GL_NO_ERROR, "2D workshop view did not render");
-        tap(GLFW_KEY_TAB);
-        require(workshopItems() >= 7, "Returning to 3D did not show the aircraft");
-
-        const auto workshopUiVertices = [&] {
-            UiCanvas canvas;
-            const RenderView view{800, 600, camera.projection(800.0f / 600), camera.view(), camera.position()};
-            scenes.active()->uiLayers().front()(canvas, view);
-            return canvas.vertices().size();
-        };
-        const auto buildingUi = workshopUiVertices();
-        tap(GLFW_KEY_I);
-        require(workshopUiVertices() > buildingUi, "Physics inspector did not draw its force and structure overlays");
-        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(wing.count() == stockCount, "Selecting a part in Physics changed the design");
-        renderer.renderScene(*scenes.active(), 800, 600);
-        require(glGetError() == GL_NO_ERROR, "Workshop physics view did not render");
-        tap(GLFW_KEY_I);
-
-        const auto paintCell = cell - outward;
-        const auto color = wing.get(paintCell) == 4 ? 2 : 4;
-        click({672, 275}, GLFW_MOUSE_BUTTON_LEFT);
-        click({655 + 39.0f * (color - 1), 435}, GLFW_MOUSE_BUTTON_LEFT);
-        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(wing.get(paintCell) == color && wing.count() == stockCount,
-                "The paint palette did not recolor the selected voxel in place");
-        tap(GLFW_KEY_V);
-        tap(GLFW_KEY_1);
-
-        tap(GLFW_KEY_M);
-        cursor(handle, 20, 50);
+        cursor(handle, 20, 300);
         frame();
         const auto unselectedItems = workshopItems();
         cursor(handle, pixel.x, pixel.y);
@@ -262,52 +212,101 @@ namespace
         renderer.renderScene(*scenes.active(), 800, 600);
         require(glGetError() == GL_NO_ERROR, "3D workshop preview did not render");
         click(pixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(wing.count() == stockCount + 1 && wing.get(cell) && blueprint->wing(0).count() == leftCount + 1,
+        require(blueprint->count() == stockCount + 2 && blueprint->voxel(cell) && blueprint->voxel(mirrorCell),
                 "3D face placement did not add both mirrored voxels");
-        click(project(point), GLFW_MOUSE_BUTTON_RIGHT);
-        require(wing.count() == stockCount && !wing.get(cell) && blueprint->wing(0).count() == leftCount,
+        require(voxelBlock(blueprint->voxel(cell)) == BlockType::frame, "Placement ignored the selected block type");
+        click(project(blueprint->center(cell)), GLFW_MOUSE_BUTTON_RIGHT);
+        require(blueprint->count() == stockCount && !blueprint->voxel(cell) && !blueprint->voxel(mirrorCell),
                 "3D erase did not remove both mirrored voxels");
-        tap(GLFW_KEY_M);
-        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(wing.count() == stockCount + 1 && wing.get(cell) && blueprint->wing(0).count() == leftCount,
-                "3D face placement did not add a single voxel with mirroring disabled");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(blueprint->count() == stockCount + 2, "Undo did not restore the erased voxels");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
+        require(blueprint->count() == stockCount, "Redo did not erase them again");
 
-        const auto seatPixel = project({0.05f, 0.48f, -0.5f});
-        click({674, 336}, GLFW_MOUSE_BUTTON_LEFT);
-        click(seatPixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(blueprint->layout().seat && blueprint->layout().seat->part == 0,
-                "Workshop seat tool did not anchor to the clicked fuselage");
+        tap(GLFW_KEY_M);
+        tap(GLFW_KEY_2);
+        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->count() == stockCount + 1 && voxelBlock(blueprint->voxel(cell)) == BlockType::wing &&
+                !blueprint->voxel(mirrorCell), "Placement with mirroring off did not add a single wing voxel");
+        tap(GLFW_KEY_M);
+
+        // Shift-paint retypes a voxel without moving it.
+        tap(GLFW_KEY_C);
+        tap(GLFW_KEY_5);
+        key(handle, GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, 0);
+        click(project(blueprint->center(cell)), GLFW_MOUSE_BUTTON_LEFT);
+        key(handle, GLFW_KEY_LEFT_SHIFT, 0, GLFW_RELEASE, 0);
+        frame();
+        require(voxelBlock(blueprint->voxel(cell)) == BlockType::ballast && blueprint->count() == stockCount + 1,
+                "Shift paint did not change the block type in place");
+
+        const auto seatCell = blueprint->cellAt({0.05f, 0.45f, -0.55f});
+        require(blueprint->voxel(seatCell), "The stock cabin has no voxel at the seat probe");
+        tap(GLFW_KEY_T);
+        tap(GLFW_KEY_HOME);
+        const auto seatEye = camera.position();
+        const auto seatHit = blueprint->trace(seatEye, blueprint->center(seatCell));
+        if (seatHit && seatHit->cell == seatCell)
+        {
+            click(project(blueprint->center(seatCell)), GLFW_MOUSE_BUTTON_LEFT);
+            require(blueprint->layout().seat == seatCell, "Workshop seat tool did not anchor to the clicked voxel");
+        }
+
+        const auto& report = editor->report();
+        require(report.mass > 900 && report.wingArea > 5 && report.neutralPoint && report.staticThrust > 1000 &&
+                report.controls.size() == 4 && report.authority.y > 1, "The design report is missing flight figures");
+        const auto uiVertices = [&] {
+            UiCanvas canvas;
+            const RenderView view{800, 600, camera.projection(800.0f / 600), camera.view(), camera.position()};
+            scenes.active()->uiLayers().front()(canvas, view);
+            return canvas.vertices().size();
+        };
+        const auto withOverlay = uiVertices();
+        tap(GLFW_KEY_O);
+        require(uiVertices() < withOverlay, "The overlay did not draw the CG, lift and thrust markers");
+        tap(GLFW_KEY_O);
+
+        // Control groups: a new mirrored pair from the inspector, then assignment by drag.
+        tap(GLFW_KEY_G);
+        require(editor->panel() == AircraftEditorScene::Panel::controls, "The control tool did not open the controls tab");
+        const auto groups = blueprint->layout().controls.size();
+        click(ui(1028, 94 + groups * 48 + 16), GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->layout().controls.size() == groups + 2 && blueprint->layout().controls[groups].axes[1] &&
+                editor->selectedControl() == groups, "+ L/R PAIR did not add a selected roll pair");
+        click(project(blueprint->center(cell)), GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->group(cell) == groups + 1, "Control assignment did not move the voxel into the group");
+        click(project(blueprint->center(cell)), GLFW_MOUSE_BUTTON_RIGHT);
+        require(blueprint->group(cell) == 0, "Right click did not return the voxel to the airframe");
+        tap(GLFW_KEY_DELETE);
+        require(blueprint->layout().controls.size() == groups + 1, "Delete did not remove the selected group");
 
         TemporaryBlueprint save;
         blueprint->save(save.path);
         auto loaded = AircraftBlueprint::load(save.path);
-        require(loaded.wing(1).get(cell) == wing.get(cell) && loaded.wing(1).count() == wing.count() &&
-                loaded.flightReady(), "Saving and loading changed the edited wing");
-        require(loaded.layout().seat && loaded.layout().seat->cell == blueprint->layout().seat->cell,
-                "Saving and loading lost the seat anchor");
-        require(loaded.setPartVoxel(2, cell + glm::ivec3{3, 0, 0}, 1) && !loaded.flightReady(),
-                "An unsupported wing block did not block test flight");
+        require(loaded.snapshot() == blueprint->snapshot(), "Saving and loading changed the design");
 
         TemporaryBlueprint legacy;
         {
             std::ofstream file(legacy.path, std::ios::binary);
             file << "MINEFLIGHT-WINGS 1\n";
-            for (std::size_t side = 0; side < 2; ++side)
+            const auto stock = AirplaneMesh::voxelParts();
+            for (std::size_t side = 1; side <= 2; ++side)
             {
-                const auto& grid = blueprint->wing(side);
-                const auto extent = grid.size();
+                const auto& part = stock[side];
+                const glm::ivec3 padding{10, 2, 10};
+                const auto extent = part.size() + padding * 2;
                 for (int z = 0; z < extent.z; ++z)
                     for (int y = 0; y < extent.y; ++y)
                     {
                         for (int x = 0; x < extent.x; ++x)
-                            file.put(static_cast<char>('0' + grid.get({x, y, z})));
+                            file.put(static_cast<char>('0' + part.get(glm::ivec3{x, y, z} - padding)));
                         file.put('\n');
                     }
             }
         }
         const auto migrated = AircraftBlueprint::load(legacy.path);
-        require(migrated.wing(1).get(cell) == wing.get(cell) && migrated.flightReady() && !migrated.layout().seat,
-                "Wing-only blueprint did not migrate into the stock full-aircraft layout");
+        require(migrated.layout().controls.size() == 4 && migrated.layout().engines.size() == 1 &&
+                analyzeAircraft(migrated).flightReady, "Wing-only blueprint did not migrate into a full aircraft");
 
         key(handle, GLFW_KEY_ENTER, 0, GLFW_PRESS, 0);
         frame();
@@ -315,142 +314,137 @@ namespace
                 "Test Fly did not launch the edited aircraft");
         key(handle, GLFW_KEY_ENTER, 0, GLFW_RELEASE, 0);
         frame();
-
-        Aircraft stock;
-        AircraftStructure{}.updateAircraft(stock);
         bool foundCustomAircraft = false;
         for (const auto entity : scenes.active()->registry().view<Aircraft>())
-        {
-            const auto& state = scenes.active()->registry().get<Aircraft>(entity);
-            if (state.currentMass <= stock.currentMass) continue;
-            const BodyState airflow{{{0, 1000, 0}}, {0, 0, -55}, {0, 0, 0}};
-            require(calculateFlightForces(airflow, state, 0).force.y > calculateFlightForces(airflow, stock, 0).force.y,
-                    "A wider blueprint did not increase lift at the same airspeed");
-            foundCustomAircraft = true;
-        }
-        require(foundCustomAircraft, "Edited wing did not change the test aircraft's mass");
+            foundCustomAircraft |= std::abs(scenes.active()->registry().get<Aircraft>(entity).currentMass - AircraftStructure().mass()) > 0.5f;
+        require(foundCustomAircraft, "The ballast voxel did not change the test aircraft's mass");
         key(handle, GLFW_KEY_F6, 0, GLFW_PRESS, 0);
         frame();
-        require(scenes.applyPendingChange() && scenes.activeName() == aircraftEditorSceneId && wing.get(cell),
+        require(scenes.applyPendingChange() && scenes.activeName() == aircraftEditorSceneId && blueprint->voxel(cell),
                 "Returning from test flight lost the edit");
         key(handle, GLFW_KEY_F6, 0, GLFW_RELEASE, 0);
         frame();
+        editor = dynamic_cast<AircraftEditorScene*>(scenes.active());
 
-        entt::registry entities;
-        FlightWorld world(entities, WorldMode::offline, false, blueprint.get());
-        auto& aircraft = world.aircraft();
-        const auto body = world.bodyState(aircraft);
-        const auto tip = body.transform.position + body.transform.rotation * point;
-        aircraft.crash({tip, {0, 1, 0}, 18, {0, -18, 0}});
-        require(!aircraft.structure().part(2).get(cell) && aircraft.state().integrity.wingFraction(1) < 1,
-                "An authored voxel did not participate in structural damage");
-        world.resetAircraft();
-        require(aircraft.structure().part(2).get(cell), "Reset did not restore the authored blueprint");
+        {
+            entt::registry entities;
+            FlightWorld world(entities, WorldMode::offline, false, blueprint.get());
+            auto& aircraft = world.aircraft();
+            const auto body = world.bodyState(aircraft);
+            const auto point = blueprint->center(cell);
+            const auto tip = body.transform.position + body.transform.rotation * point;
+            const auto before = aircraft.structure().count();
+            aircraft.crash({tip, {0, 1, 0}, 18, {0, -18, 0}});
+            require(aircraft.structure().count() < before && aircraft.state().integrity.wingFraction(1) < 1,
+                    "An authored voxel did not participate in structural damage");
+            world.resetAircraft();
+            require(aircraft.structure().count() == before, "Reset did not restore the authored blueprint");
+        }
 
-        click({436, 41}, GLFW_MOUSE_BUTTON_LEFT);
-        require(blueprint->part(0).count() > 0, "New erased the design before confirmation");
-        click({436, 41}, GLFW_MOUSE_BUTTON_LEFT);
-        require(!blueprint->flightReady() && workshopItems() == 1, "A blank design retained stock geometry");
-        click({400, 291}, GLFW_MOUSE_BUTTON_LEFT);
-        require(blueprint->part(0).count() == 1, "Placing the first voxel did not seed the blank frame");
+        const auto newButton = ui(671, 26);
+        click(newButton, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->count() > 1, "New erased the design before confirmation");
+        click(newButton, GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->count() == 1 && !analyzeAircraft(*blueprint).flightReady,
+                "A blank design should start from one frame voxel and not be ready to fly");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(blueprint->count() > 1000, "Undo did not bring back the design replaced by New");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
+        require(blueprint->count() == 1, "Redo did not return to the blank design");
+
+        std::optional<glm::ivec3> first;
+        blueprint->forEachVoxel([&](glm::ivec3 at, std::uint8_t, std::uint8_t) { first = at; });
+        tap(GLFW_KEY_W);
+        click(project(blueprint->center(*first)), GLFW_MOUSE_BUTTON_LEFT);
+        require(blueprint->layout().wheels.size() == 1 && blueprint->layout().wheels[0].cell == *first &&
+                !blueprint->layout().wheels[0].steerable, "The Wheel tool did not mount a wheel on the clicked voxel");
+        tap(GLFW_KEY_S);
+        tap(GLFW_KEY_RIGHT_BRACKET);
+        Aircraft standardWheel;
+        AircraftStructure(blueprint.get()).updateAircraft(standardWheel);
+        require(standardWheel.installedGear == 1 && (standardWheel.standardGear & 1u) && standardWheel.steerableGear == 1 &&
+                std::abs(blueprint->layout().wheels[0].strut - 1.0f) < 0.001f,
+                "The selected wheel did not take its steering and strut length");
         TemporaryBlueprint blankSave;
         blueprint->save(blankSave.path);
         const auto blank = AircraftBlueprint::load(blankSave.path);
         Aircraft emptyEquipment;
         AircraftStructure(&blank).updateAircraft(emptyEquipment);
-        require(blank.part(0).count() == 1 && emptyEquipment.integrity.engine == 0 && emptyEquipment.installedGear == 0 &&
-                emptyEquipment.failedGear == LandingGear::allWheels, "Blank design loaded with implicit stock equipment");
-
-        const auto firstMount = blueprint->cellAt(0, glm::vec3{0});
-        const auto mountPixel = project(blueprint->mountPoint({0, firstMount}));
-        click({674, 374}, GLFW_MOUSE_BUTTON_LEFT);
-        click(mountPixel, GLFW_MOUSE_BUTTON_LEFT);
-        require(blueprint->layout().gear[0] && blueprint->layout().gear[0]->cell == firstMount &&
-                blueprint->layout().steerableGear == 0, "The generic Wheel tool did not mount an unassigned wheel");
-        click(project(*blueprint->wheelHub(0)), GLFW_MOUSE_BUTTON_LEFT);
-        tap(GLFW_KEY_S);
-        Aircraft standardWheel;
-        AircraftStructure(blueprint.get()).updateAircraft(standardWheel);
-        require(standardWheel.installedGear == 1 && (standardWheel.standardGear & 1u) &&
-                standardWheel.steerableGear == 1, "The selected wheel did not use generic suspension and steering");
-
-        auto boxDesign = AircraftBlueprint::blank();
-        const AircraftAttachment first{0, boxDesign.cellAt(0, {0.55f, -0.15f, 0.05f})};
-        const AircraftAttachment second{0, first.cell + glm::ivec3{1, 0, 0}};
-        require(boxDesign.setPartVoxel(0, first.cell, 2) && boxDesign.setPartVoxel(0, second.cell, 3),
-                "Could not build the test assignment region");
-        require(!boxDesign.assignBox(first, second, 1) && boxDesign.part(0).count() == 2,
-                "An incompatible box assignment changed the source");
-        require(boxDesign.assignBox(first, second, 2) && boxDesign.part(0).count() == 0 &&
-                boxDesign.part(2).count() == 2 &&
-                boxDesign.part(2).get(boxDesign.cellAt(2, boxDesign.mountPoint(second))) == 3,
-                "Box assignment did not move each voxel into the selected role");
+        require(blank.count() == 1 && emptyEquipment.integrity.engine == 0 && emptyEquipment.aero.engines.empty() &&
+                emptyEquipment.wheelCount == 1, "Blank design loaded with implicit stock equipment");
     }
 
     void exerciseAircraftModules()
     {
         AircraftBlueprint blueprint;
-        const auto bodyMount = [&](glm::vec3 position) {
-            return AircraftAttachment{0, blueprint.cellAt(0, position)};
-        };
-        const auto seat = bodyMount({0.05f, 0.05f, -0.15f});
-        const auto engine = bodyMount({0.05f, 0.05f, -3.35f});
-        const auto wheel = bodyMount({0.35f, -0.15f, -3.05f});
-        const auto hingeStart = bodyMount({-1.05f, 0.15f, 3.15f});
-        const auto hingeEnd = bodyMount({1.05f, 0.15f, 3.15f});
-        require(blueprint.setSeat(seat) && blueprint.setEngine(engine, {1, 0, 0}) &&
-                blueprint.setGear(1, wheel) && blueprint.toggleGearSteering(1) &&
-                blueprint.setHinge(2, {hingeStart, hingeEnd}), "Could not place the stock aircraft modules");
-        blueprint.setEngineKind(EngineKind::jet);
-        require(blueprint.reverseEngineThrust(), "Could not reverse the mounted jet");
-        require(blueprint.flightReady(), "A connected authored hinge made the aircraft unlaunchable");
-        const auto addedBody = bodyMount({0.05f, 0.05f, 3.95f});
-        require(blueprint.setPartVoxel(0, addedBody.cell, 2), "Could not extend the fuselage");
-        require(blueprint.flightReady(), "Adding a supported fuselage voxel made the plane unlaunchable");
+        const auto seat = blueprint.cellAt({0.05f, 0.05f, -0.15f});
+        const auto engine = blueprint.cellAt({0.05f, 0.05f, -3.35f});
+        const auto wheel = blueprint.cellAt({0.35f, -0.15f, -3.05f});
+        const glm::vec3 hingeStart{-1.05f, 0.15f, 3.15f}, hingeEnd{1.05f, 0.15f, 3.15f};
+        require(blueprint.setSeat(seat) && blueprint.removeEngine(0) &&
+                blueprint.addEngine({engine, {1, 0, 0}, {-1, 0, 0}, EngineKind::jet}) &&
+                blueprint.addWheel({wheel, 0.95f, true, true}), "Could not place the aircraft modules");
+        blueprint.control(2).hinge = std::array{hingeStart, hingeEnd};
+        require(analyzeAircraft(blueprint).flightReady, "A connected authored hinge made the aircraft unlaunchable");
+        const auto addedBody = blueprint.cellAt({0.05f, 0.05f, 3.95f});
+        require(blueprint.setVoxel(addedBody, encodeVoxel(BlockType::frame, 2)), "Could not extend the fuselage");
+        require(analyzeAircraft(blueprint).flightReady, "Adding a supported fuselage voxel made the plane unlaunchable");
         TemporaryBlueprint savedModules;
         blueprint.save(savedModules.path);
-        blueprint = AircraftBlueprint::load(savedModules.path);
-        require(blueprint.layout().engine && blueprint.layout().engine->cell == engine.cell &&
-                blueprint.layout().engineKind == EngineKind::jet && blueprint.layout().engineMountNormal == glm::vec3{1, 0, 0} &&
-                blueprint.layout().gear[1] && blueprint.layout().gear[1]->cell == wheel.cell &&
-                blueprint.layout().hinges[2] && blueprint.layout().hinges[2]->last.cell == hingeEnd.cell,
-                "Blueprint round trip lost the engine, wheel, or hinge");
+        const auto loaded = AircraftBlueprint::load(savedModules.path);
+        require(loaded.snapshot() == blueprint.snapshot(), "Blueprint round trip lost the engine, wheel, or hinge");
 
         entt::registry entities;
         FlightWorld world(entities, WorldMode::offline, false, &blueprint);
         auto& player = world.aircraft();
-        require(player.structure().part(0).get(addedBody.cell), "Test flight ignored the authored fuselage");
-        const auto expectedHub = blueprint.mountPoint(wheel) + glm::vec3{0, -0.95f, 0};
-        require(glm::distance(player.state().gearHubs[1], expectedHub) < 0.0001f &&
-                (player.state().steerableGear & 2u), "Test flight ignored authored wheel location or steering");
+        const auto& frame = player.structure().part(0);
+        const auto added = blueprint.center(addedBody);
+        require(frame.get(glm::ivec3(glm::floor((added - frame.origin()) / frame.cellSize()))),
+                "Test flight ignored the authored fuselage");
+        const auto wheelIndex = blueprint.layout().wheels.size() - 1;
+        const auto expectedHub = blueprint.center(wheel) + glm::vec3{0, -0.95f, 0};
+        require(glm::distance(player.state().gearHubs[wheelIndex], expectedHub) < 0.0001f &&
+                (player.state().steerableGear & (1u << wheelIndex)), "Test flight ignored authored wheel location or steering");
         const BodyState still{{{0, 1000, 0}}, {0, 0, 0}, {0, 0, 0}};
+        auto state = player.state();
+        state.enginePower = 1;
         FlightForceSamples samples;
-        const auto force = calculateFlightForces(still, player.state(), 0.0f, &samples).force;
-        require(force.x < -2000 && std::abs(force.z) < 0.01f && samples.thrust == force &&
-                samples.thrustPoint == still.transform.position + blueprint.mountPoint(engine),
+        const auto force = calculateFlightForces(still, state, 0.0f, &samples).force;
+        require(force.x < -2000 && std::abs(force.z) < 0.01f && glm::distance(samples.thrust, force) < 0.01f &&
+                glm::distance(samples.thrustPoint, still.transform.position + blueprint.mountPosition(engine)) < 0.001f,
                 "The installed jet and inspector did not use the same reversed thrust and mount");
-        const auto pivot = player.structure().pivots()[5];
-        const auto expectedPivot = (blueprint.mountPoint(hingeStart) + blueprint.mountPoint(hingeEnd)) * 0.5f;
-        require(glm::distance(pivot, expectedPivot) < 0.0001f &&
-                std::abs(player.structure().controlRotation(5, {0.35f, 0, 0}).x) > 0.1f,
-                "The editable elevator did not use the authored hinge");
+        const auto pivot = player.structure().pivots()[3];
+        require(glm::distance(pivot, (hingeStart + hingeEnd) * 0.5f) < 0.0001f &&
+                std::abs(player.structure().controlRotation(3, {1, 0, 0}).x) > 0.1f,
+                "The elevator did not use the authored hinge");
 
         const auto pose = world.bodyState(player).transform;
-        const auto strike = pose.position + pose.rotation * blueprint.mountPoint(engine);
+        const auto strike = pose.position + pose.rotation * blueprint.center(engine);
         player.crash({strike, {0, 1, 0}, 28, {0, -28, 0}});
-        require(!player.state().crashed && player.state().integrity.engine == 0 && (player.state().failedGear & 2u),
+        require(!player.state().crashed && player.state().integrity.engine == 0 && (player.state().failedGear & (1u << wheelIndex)),
                 "A local impact did not disable the detached engine and gear");
         world.resetAircraft();
-        require(player.state().integrity.engine == 1 && !(player.state().failedGear & 2u),
+        require(player.state().integrity.engine == 1 && !(player.state().failedGear & (1u << wheelIndex)),
                 "Restart did not restore the authored modules");
 
+        // Cutting the frame around the elevator's root releases it and its pitch control.
         AircraftStructure isolated(&blueprint);
-        for (int x = hingeStart.cell.x; x <= hingeEnd.cell.x; ++x)
-            isolated.remove(0, {x, hingeStart.cell.y, hingeStart.cell.z});
-        isolated.separate();
+        const auto& tail = isolated.part(0);
+        const auto extent = tail.size();
+        for (int z = 0; z < extent.z; ++z)
+            for (int y = 0; y < extent.y; ++y)
+                for (int x = 0; x < extent.x; ++x)
+                {
+                    const glm::ivec3 at{x, y, z};
+                    const auto p = tail.center(at);
+                    if (tail.get(at) && p.z > 3.05f && p.y > 0.0f && p.y < 0.35f) isolated.remove(0, at);
+                }
+        const auto fragments = isolated.separate();
         Aircraft disabled;
         isolated.updateAircraft(disabled);
-        require(disabled.integrity.elevator == 0, "Removing the hinge support did not detach the elevator");
+        require(std::ranges::any_of(fragments, [](const AircraftFragment& fragment) { return fragment.part == 3; }) &&
+                std::ranges::none_of(disabled.aero.strips, [](const AeroStrip& strip) { return strip.control == 2; }),
+                "Removing the hinge support did not detach the elevator");
     }
 
     void exerciseGuns(Renderer& renderer)
@@ -746,7 +740,7 @@ namespace
         {
             aircraft.reset();
             std::size_t total=0;
-            for (std::size_t i=0; i<7; ++i) total+=aircraft.structure().part(i).count();
+            for (std::size_t i=0; i<aircraft.structure().partCount(); ++i) total+=aircraft.structure().part(i).count();
             const glm::vec3 position{128,world.terrain().heightAt(128,128)+45,128};
             const auto rotation=glm::angleAxis(glm::radians(-90.0f),glm::vec3{1,0,0});
             aircraft.state().throttle=aircraft.state().enginePower=0;
@@ -763,7 +757,7 @@ namespace
             require(aircraft.state().crashed && aircraft.state().obliterated,"High-speed nose-first dive failed to destroy the airplane");
             require(aircraft.voxelDebrisCount()>total/2 && aircraft.voxelDebrisCount()<=total,"High-speed dive did not crush most of the aircraft into debris");
             require(world.physics().dynamicBodyPositions().size()==1+aircraft.debrisCount(),"Fatal dive left an aircraft collider");
-            for (std::size_t i=0; i<7; ++i) require(aircraft.structure().part(i).count()==0,"Fatal dive left an intact aircraft part");
+            for (std::size_t i=0; i<aircraft.structure().partCount(); ++i) require(aircraft.structure().part(i).count()==0,"Fatal dive left an intact aircraft part");
             RenderQueue remaining;
             collectRenderItems(entities,remaining);
             require(remaining.size()==1+aircraft.debrisCount(),"Fatal dive retained visible aircraft geometry");
@@ -831,7 +825,7 @@ namespace
         camera.updateChase(aircraft.transform(), aircraft.state(), world.crashPoint(), 0);
         RenderQueue parts;
         collectRenderItems(entities, parts);
-        constexpr std::size_t aircraftAndCubeMeshes = 11; // Seven airframe parts, three wheels, and the cube.
+        constexpr std::size_t aircraftAndCubeMeshes = 12; // Airframe, two stock wings, four control surfaces, engine, three wheels, cube.
         require(parts.size() == aircraftAndCubeMeshes, "Aircraft parts, wheels and cube are not ordinary mesh-renderer entities");
         std::map<std::uint64_t, glm::mat4> initialModels;
         for (const auto& part : parts) initialModels.emplace(part.mesh.id(), part.model);

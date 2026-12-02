@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <glm/vec3.hpp>
 
 class Terrain;
@@ -17,14 +18,22 @@ namespace LandingGear
     inline constexpr float maxCompression = 0.31f;
     inline constexpr float probeStartAboveHub = 0.35f;
     inline constexpr float parkedHeight = -hubs[0].y + tireRadius - 0.07f;
-    inline constexpr unsigned int allWheels = (1u << hubs.size()) - 1;
-    inline constexpr unsigned int stockStandardWheels = allWheels & ~1u;
+    inline constexpr std::size_t maxWheels = 8;
+    inline constexpr unsigned int stockWheels = (1u << hubs.size()) - 1;
+    inline constexpr unsigned int stockStandardWheels = stockWheels & ~1u;
+
+    constexpr std::array<glm::vec3, maxWheels> stockHubs()
+    {
+        std::array<glm::vec3, maxWheels> result{};
+        for (std::size_t i = 0; i < hubs.size(); ++i) result[i] = hubs[i];
+        return result;
+    }
 
     struct Forces
     {
         glm::vec3 force{0};
         glm::vec3 torque{0};
-        std::array<float, hubs.size()> compression{};
+        std::array<float, maxWheels> compression{};
     };
 
     float steeringAngle(float rudder, float speed);

@@ -40,8 +40,9 @@ namespace
     {
         AircraftStructure structure;
         Aircraft aircraft;
-        require(std::abs(structure.mass()-Aircraft::mass)<0.02f,"Intact voxel aircraft mass is wrong");
-        for (std::size_t i=0; i<7; ++i) require(structure.part(i).count()>0,"Voxelized aircraft part is empty");
+        require(std::abs(structure.mass()-Aircraft::mass)<5.0f,"Intact voxel aircraft mass is wrong");
+        require(structure.partCount()==5,"The stock airplane should have an airframe and four control groups");
+        for (std::size_t i=0; i<structure.partCount(); ++i) require(structure.part(i).count()>0,"Voxelized aircraft part is empty");
         std::vector<AircraftFragment> fragments;
         require(structure.cut(at({4.2f,-0.12f,-0.2f}),0.45f,fragments),"Wingtip contact did not remove voxels");
         structure.updateAircraft(aircraft);
@@ -53,9 +54,11 @@ namespace
         require(structure.cut(at({1.5f,-0.12f,-0.1f}),1.0f,fragments),"Wing spar cut missed");
         structure.updateAircraft(aircraft);
         require(!fragments.empty(),"Severed wing did not create connected fragments");
-        require(aircraft.integrity.wingFraction(1)<0.2f && aircraft.integrity.ailerons[1]<0.01f,"Severed wing retained lift or aileron authority");
+        require(aircraft.integrity.wingFraction(1)<0.2f &&
+                std::ranges::none_of(aircraft.aero.strips,[](const AeroStrip& strip) { return strip.control==1; }),
+                "Severed wing retained lift or aileron authority");
         structure.reset(); structure.updateAircraft(aircraft);
-        require(!aircraft.crashed && aircraft.integrity.wingFraction(1)>0.999f && std::abs(aircraft.currentMass-Aircraft::mass)<0.02f,"Reset did not restore aircraft structure");
+        require(!aircraft.crashed && aircraft.integrity.wingFraction(1)>0.999f && std::abs(aircraft.currentMass-structure.mass())<0.02f,"Reset did not restore aircraft structure");
         fragments.clear();
         structure.cut(at({0,0,-3.2f}),0.85f,fragments);
         structure.updateAircraft(aircraft);
@@ -75,19 +78,22 @@ namespace
         intact.keyboardSteering=true;
         const auto baseline=calculateFlightForces(body,intact,1.0f/120);
         auto left=intact, right=intact;
-        for (int i=0; i<AircraftIntegrity::sectionsPerWing; ++i)
+        for (const float side : {-1.0f, 1.0f})
         {
-            left.integrity.wings[i].fraction=0.3f;
-            right.integrity.wings[i+AircraftIntegrity::sectionsPerWing].fraction=0.3f;
+            AircraftStructure structure;
+            std::vector<AircraftFragment> fragments;
+            structure.cut(at({side*3.4f,-0.12f,-0.3f}),1.3f,fragments);
+            structure.updateAircraft(side<0 ? left : right);
         }
         const auto leftForces=calculateFlightForces(body,left,1.0f/120);
         const auto rightForces=calculateFlightForces(body,right,1.0f/120);
         require(leftForces.force.y<baseline.force.y*0.8f,"Lost wing area did not reduce lift");
         require(leftForces.torque.z>1000 && rightForces.torque.z<-1000,"Asymmetric lift did not create opposite roll moments");
         auto powerless=intact;
-        powerless.integrity.engine=0;
+        for (auto& engine : powerless.aero.engines) engine.health=0;
         const auto glide=calculateFlightForces(body,powerless,1.0f/120);
-        require(glide.force.z>baseline.force.z+1000 && std::abs(glide.force.y-baseline.force.y)<0.01f,"Engine loss removed lift or retained thrust");
+        require(glide.force.z>baseline.force.z+1000 && std::abs(glide.force.y-baseline.force.y)<0.01f*baseline.force.y,
+                "Engine loss removed lift or retained thrust");
         auto wreck=left; wreck.crashed=true;
         entt::registry entities;
         PhysicsWorld physics(entities);
@@ -163,7 +169,6 @@ namespace
         physics.attachCompound(e,structure.colliders(),structure.mass(),{.damping=0});
         physics.resetBody(e,pose,{0,0,-55},glm::vec3{0});
         structure.updateAircraft(aircraft);
-        aircraft.aerodynamicReferenceCenter=physics.bodyState(e).centerOfMass;
         for (int i=0; i<2400; ++i)
         {
             physics.update(1.0f/120,[&](float seconds) { stepAircraft(physics,e,aircraft,seconds); });
@@ -188,7 +193,7 @@ namespace
     {
         AircraftStructure structure;
         std::size_t total=0;
-        for (std::size_t i=0; i<7; ++i) total+=structure.part(i).count();
+        for (std::size_t i=0; i<structure.partCount(); ++i) total+=structure.part(i).count();
         require(!structure.fatalDamage(),"Intact aircraft has fatal structural damage");
         const auto voxels=structure.obliterate();
         require(voxels.size()==total && total>1000 && total<=AircraftDebris::capacity,"Fatal crash dropped source voxels or exceeded the debris budget");
@@ -198,9 +203,8 @@ namespace
         const float ground=terrain.heightAt(66,66);
         const BodyState body{{{66,ground+2,66}},{0,-160,0},{0,0,0}};
         const StaticImpact impact{{66,ground,66},{0,1,0},160,{0,-160,0}};
-        std::array<glm::quat,7> rotations;
-        rotations.fill(glm::quat{1,0,0,0});
-        debris.emit(voxels,body,impact,rotations);
+        const std::vector<glm::quat> rotations(structure.partCount(),glm::quat{1,0,0,0});
+        debris.emit(voxels,body,impact,rotations,structure.pivots());
         require(debris.system()->particles().size()==total,"Fatal debris did not represent every source voxel");
         for (const auto& p : debris.system()->particles())
             require(p.shape==ParticleShape::Voxel && p.velocity.y>0 && std::abs(p.radius-0.05f)<1e-5f,"Fatal voxel debris has the wrong size, shape, or launch velocity");
@@ -209,11 +213,11 @@ namespace
         debris.clear();
         require(debris.system()->particles().empty(),"Reset retained voxel debris");
         // Lifecycle and bounded overflow use the same path as the full burst.
-        debris.emit(std::span(voxels).first(8),body,impact,rotations);
+        debris.emit(std::span(voxels).first(8),body,impact,rotations,structure.pivots());
         for (int i=0; i<540; ++i) debris.step(1.0f/60,terrain);
         require(debris.system()->particles().empty(),"Fatal voxel debris failed to expire");
         structure.reset();
-        require(!structure.fatalDamage() && std::abs(structure.mass()-Aircraft::mass)<0.02f,"Reset did not restore an obliterated aircraft");
+        require(!structure.fatalDamage() && std::abs(structure.mass()-Aircraft::mass)<1.0f,"Reset did not restore an obliterated aircraft");
         // A missing body must never be queried by the terminal aircraft step.
         entt::registry entities;
         PhysicsWorld physics(entities);

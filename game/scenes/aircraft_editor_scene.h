@@ -1,90 +1,171 @@
 #pragma once
 
+#include <array>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
+#include "flight/aircraft_analysis.h"
 #include "flight/aircraft_blueprint.h"
 #include "scene/scene.h"
 
+class AircraftStructure;
+class Material;
+class Mesh;
+class UiCanvas;
+
+// The aircraft workshop. Players build voxel by voxel with typed blocks, mark control
+// groups and assign them to pitch, roll and yaw, mount engines, wheels and the seat, and
+// read the mass, balance, lift and control figures the analysis derives from the design.
 class AircraftEditorScene final : public Scene
 {
 public:
+    enum class Tool { place, erase, paint, box, assign, hinge, seat, engine, wheel };
+    enum class Panel { data, controls, mounts };
+    enum class View { paint, blocks, groups };
+
     explicit AircraftEditorScene(std::shared_ptr<AircraftBlueprint> blueprint);
     ~AircraftEditorScene() override;
     void update(const SceneUpdate& frame) override;
     std::string status() const override { return "MineFlight | Aircraft Workshop"; }
 
-private:
-    enum class Tool { voxels, seat, engine, wheel, hinge, box, erase, paint };
-    struct PaletteTool;
-    static const std::array<PaletteTool, 8> paletteTools_;
+    Tool tool() const { return tool_; }
+    Panel panel() const { return panel_; }
+    const AircraftReport& report() const;
+    std::optional<std::size_t> selectedControl() const { return selectedControl_; }
+    std::size_t undoDepth() const { return undo_.size(); }
+    const std::string& message() const { return message_; }
 
-    struct Face
+private:
+    struct Bounds
     {
-        AircraftAttachment anchor;
+        glm::vec2 position{0}, size{0};
+        bool contains(glm::vec2 point) const;
+    };
+    enum class Icon { none, place, erase, paint, box, assign, hinge, seat, engine, wheel, mirror, view, overlay, test };
+    struct Button
+    {
+        Bounds bounds;
+        std::string label;
+        std::string hint;
+        std::function<void()> action;
+        Icon icon = Icon::none;
+        glm::vec4 swatch{0};
+        bool active = false;
+        bool enabled = true;
+        bool primary = false;
+        bool small = false;
+    };
+    struct Hover
+    {
+        glm::ivec3 cell;
         glm::vec3 normal;
     };
+    struct Stroke
+    {
+        bool erase = false;
+        int axis = 1;
+        int layer = 0;
+    };
+    struct Layout
+    {
+        float scale;
+        glm::vec2 size;
+        Bounds viewport;
+    };
 
-    void updateCamera();
-    void rebuildPart(std::size_t part);
-    void rebuildWheels();
-    void rebuildEngine();
-    std::optional<Face> pickFace(glm::vec2 windowSize, glm::vec2 cursor) const;
-    std::optional<std::size_t> pickWheel(glm::vec2 windowSize, glm::vec2 cursor) const;
-    std::array<std::optional<AircraftAttachment>, 2> voxelTargets(const Face& face, bool erase) const;
-    void assignModule(const Face& face);
-    void useWheelTool(glm::vec2 windowSize, glm::vec2 cursor, bool clicked);
+    Layout layout(glm::vec2 windowSize) const;
+    void buildButtons(const Layout& placement);
     void selectTool(Tool tool);
-    void paintVoxel(AircraftAttachment anchor);
+    void updateCamera();
+    void frameCamera(float azimuth, float elevation);
+    std::optional<Hover> pick(glm::vec2 windowSize, glm::vec2 cursor) const;
+    std::optional<glm::ivec3> planeCell(glm::vec2 windowSize, glm::vec2 cursor, const Stroke& stroke) const;
+    glm::vec3 rayEnd(glm::vec2 windowSize, glm::vec2 cursor) const;
+
+    // Editing. Each user action is one undo step.
+    void beginEdit();
+    void edited(bool layoutChanged = false);
+    void undo();
+    void redo();
+    void replaceDesign(AircraftBlueprint design, std::string message);
+    bool place(glm::ivec3 cell, std::uint8_t group);
+    bool erase(glm::ivec3 cell);
+    bool paint(glm::ivec3 cell, bool block);
+    bool assign(glm::ivec3 cell, std::uint8_t group);
+    std::optional<glm::ivec3> mirrored(glm::ivec3 cell) const;
+    std::uint8_t mirrorGroup(std::uint8_t group, bool create);
+    void applyBox(glm::ivec3 first, glm::ivec3 last, bool remove);
+    void useTool(const Hover& hover, bool left, bool right, bool shift);
+    void addControl(bool pair);
+    void deleteSelection();
+
+    void rebuildMeshes();
+    void refreshReport() const;
     void submitWorkshop(RenderQueue& queue) const;
     void draw(UiCanvas& canvas, const RenderView& view) const;
-    void drawPlan(UiCanvas& canvas) const;
-    void refreshPhysicsPreview();
-    void drawPhysics(UiCanvas& canvas, const RenderView& view) const;
-    void drawPalette(UiCanvas& canvas) const;
+    void drawOverlay(UiCanvas& canvas, const RenderView& view, const Layout& placement) const;
+    void drawPanel(UiCanvas& canvas, const Layout& placement) const;
+    void drawButton(UiCanvas& canvas, const Button& button) const;
+    const Mesh& wheelMesh(float strut) const;
 
     std::shared_ptr<AircraftBlueprint> blueprint_;
-    std::array<std::shared_ptr<const Mesh>, AircraftLayout::partCount> partMeshes_;
-    std::array<std::shared_ptr<const Mesh>, 3> wheelMeshes_;
-    std::shared_ptr<const Mesh> engineMesh_;
+    std::vector<AircraftBlueprint::Snapshot> undo_;
+    std::vector<AircraftBlueprint::Snapshot> redo_;
+    std::optional<AircraftBlueprint::Snapshot> pending_;
+    mutable std::unique_ptr<AircraftStructure> structure_;
+    mutable std::unique_ptr<AircraftReport> report_;
+    mutable bool reportDirty_ = true;
+    float sinceEdit_ = 0;
+
+    std::vector<std::shared_ptr<const Mesh>> partMeshes_;
     std::shared_ptr<const Mesh> platformGrid_;
-    std::shared_ptr<const Mesh> previewMesh_;
+    std::shared_ptr<const Mesh> markerMesh_;
+    std::array<std::shared_ptr<const Mesh>, 2> engineMeshes_;
+    mutable std::map<int, std::shared_ptr<const Mesh>> wheelMeshes_;
     std::shared_ptr<Material> material_;
     std::shared_ptr<Material> fixedMaterial_;
     std::shared_ptr<Material> addMaterial_;
     std::shared_ptr<Material> eraseMaterial_;
-    std::array<std::optional<AircraftAttachment>, 2> preview_;
-    std::array<std::vector<glm::vec2>, AircraftLayout::partCount> planOutlines_;
-    std::optional<Face> hovered_;
-    std::optional<AircraftAttachment> hingeStart_;
-    std::optional<AircraftAttachment> boxStart_;
-    std::optional<std::size_t> activePart_;
-    std::optional<std::size_t> hoveredWheel_;
-    std::optional<std::size_t> selectedWheel_;
-    std::unique_ptr<class AircraftStructure> previewStructure_;
-    struct PhysicsPreview;
-    std::unique_ptr<PhysicsPreview> physicsPreview_;
-    float previewSpeedKmh_ = 180.0f;
-    float previewAngleOfAttack_ = 5.0f;
-    float previewThrottle_ = 1.0f;
-    glm::vec2 pointer_{-1.0f};
-    glm::vec3 focus_{0.0f};
+    std::vector<std::shared_ptr<Material>> groupMaterials_;
+    bool meshesDirty_ = true;
+
+    std::vector<Button> buttons_;
+    Layout placement_{};
+    glm::vec2 pointer_{-1};
+    std::optional<Hover> hover_;
+    std::vector<glm::ivec3> preview_;
+    bool previewErase_ = false;
+    std::optional<Stroke> stroke_;
+    std::optional<glm::ivec3> boxStart_;
+    bool boxErase_ = false;
+    std::optional<glm::vec3> hingeStart_;
+
+    glm::vec3 focus_{0, 0, -0.3f};
     float azimuth_;
     float elevation_;
     float distance_;
-    float previewAngle_ = 0.0f;
-    int minLayer_ = 0;
-    int maxLayer_ = 0;
-    int layer_ = -2;
-    std::uint8_t materialIndex_ = 1;
-    Tool tool_ = Tool::voxels;
-    EngineKind engineToolKind_ = EngineKind::propeller;
-    bool confirmNew_ = false;
-    bool showPlan_ = false;
     bool orbiting_ = false;
-    bool erasing_ = false;
-    bool painting_ = false;
-    bool mirror_ = false;
-    std::string message_;
 
+    Tool tool_ = Tool::place;
+    Panel panel_ = Panel::data;
+    View view_ = View::paint;
+    BlockType block_ = BlockType::frame;
+    std::uint8_t color_ = 1;
+    EngineKind engineKind_ = EngineKind::propeller;
+    bool mirror_ = true;
+    bool overlay_ = true;
+    bool testing_ = false;
+    float testTime_ = 0;
+    float previewAlpha_ = 4.0f;
+    std::optional<std::size_t> selectedControl_;
+    std::optional<std::size_t> selectedEngine_;
+    std::optional<std::size_t> selectedWheel_;
+    bool renaming_ = false;
+    bool confirmNew_ = false;
+    bool requestedFlight_ = false;
+    std::string message_;
 };

@@ -3,145 +3,243 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <stdexcept>
+#include <glm/geometric.hpp>
 
 namespace
 {
-    constexpr std::array<float,7> masses{865,65,65,20,20,10,5};
+    constexpr float cellSize = AircraftBlueprint::cellSize;
+    constexpr float engineCoreRadius = 1.5f;
+    constexpr std::array<glm::ivec3, 6> neighbors{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+
+    glm::ivec3 cellIn(const VoxelGrid& grid, glm::vec3 point)
+    {
+        return glm::ivec3(glm::floor((point - grid.origin()) / grid.cellSize()));
+    }
 
     bool occupied(const VoxelGrid& grid, glm::vec3 point)
     {
-        return grid.get(glm::ivec3{glm::floor((point-grid.origin())/grid.cellSize())}) != 0;
+        return grid.get(cellIn(grid, point)) != 0;
     }
 
-    float regionFraction(const VoxelGrid& now, const VoxelGrid& original, float firstZ, float lastZ)
+    template <class Visit>
+    void forVoxels(const VoxelGrid& grid, Visit&& visit)
     {
-        int remaining=0, baseline=0;
-        const auto size=original.size();
-        for (int z=0; z<size.z; ++z) for (int y=0; y<size.y; ++y) for (int x=0; x<size.x; ++x)
-        {
-            const glm::ivec3 p{x,y,z};
-            const auto point=original.center(p);
-            if (point.z<firstZ || point.z>lastZ) continue;
-            baseline+=original.get(p)!=0;
-            remaining+=now.get(p)!=0;
-        }
-        return baseline ? static_cast<float>(remaining)/baseline : 0;
+        const auto size = grid.size();
+        for (int z = 0; z < size.z; ++z)
+            for (int y = 0; y < size.y; ++y)
+                for (int x = 0; x < size.x; ++x)
+                {
+                    const glm::ivec3 cell{x, y, z};
+                    if (const auto material = grid.get(cell)) visit(cell, material);
+                }
     }
 
-    bool touches(const VoxelGrid& grid, glm::vec3 point)
+    std::vector<glm::ivec3> engineCoreCells(const VoxelGrid& frame, glm::vec3 mount)
     {
-        if (occupied(grid, point)) return true;
-        constexpr std::array directions{glm::vec3{1,0,0}, glm::vec3{-1,0,0}, glm::vec3{0,1,0},
-                                        glm::vec3{0,-1,0}, glm::vec3{0,0,1}, glm::vec3{0,0,-1}};
-        return std::ranges::any_of(directions, [&](glm::vec3 direction) {
-            return occupied(grid, point + direction * grid.cellSize());
+        std::vector<glm::ivec3> core;
+        forVoxels(frame, [&](glm::ivec3 cell, std::uint8_t material) {
+            if (voxelBlock(material) == BlockType::engine && glm::distance(frame.center(cell), mount) <= engineCoreRadius)
+                core.push_back(cell);
         });
+        return core;
     }
 
-    int wingSection(glm::vec3 point)
+    // Engine power scales with the engine blocks around the mount, relative to the stock engine bay.
+    std::size_t stockEngineCore()
     {
-        constexpr int sections = AircraftIntegrity::sectionsPerWing;
-        return std::clamp(static_cast<int>((std::abs(point.x) - 0.55f) / 3.9f * sections), 0, sections - 1);
+        static const std::size_t core = [] {
+            const auto& stock = AircraftBlueprint::stock();
+            if (stock.layout().engines.empty()) return std::size_t{1};
+            const auto frame = stock.part(0);
+            const auto mount = stock.mountPosition(stock.layout().engines.front().cell);
+            return std::max<std::size_t>(1, engineCoreCells(frame, mount).size());
+        }();
+        return core;
     }
 
-    // Project surviving columns onto the planform; internal thickness is not lift area.
-    std::map<std::pair<int,int>,glm::vec3> planform(const VoxelGrid& grid, bool vertical = false)
+    // Lifting area per side of the main wing (cambered strips), or of every horizontal surface.
+    std::array<float, 2> wingAreas(const AeroModel& model, bool cambered)
     {
-        std::map<std::pair<int,int>,glm::vec3> result;
-        const auto size=grid.size();
-        for (int z=0; z<size.z; ++z) for (int y=0; y<size.y; ++y) for (int x=0; x<size.x; ++x)
-        {
-            if (!grid.get({x,y,z})) continue;
-            const auto p=grid.center({x,y,z});
-            result[{static_cast<int>(std::floor((vertical ? p.y : p.x)/grid.cellSize())),static_cast<int>(std::floor(p.z/grid.cellSize()))}]=p;
-        }
+        std::array<float, 2> result{};
+        for (const auto& strip : model.strips)
+            if (strip.side < 2 && (!cambered || strip.zeroLift > 0)) result[strip.side] += strip.area;
         return result;
     }
+
+    std::optional<glm::ivec3> largestComponent(const VoxelGrid& grid)
+    {
+        const auto size = grid.size();
+        std::vector<bool> visited(static_cast<std::size_t>(size.x) * size.y * size.z);
+        const auto index = [&](glm::ivec3 p) { return (static_cast<std::size_t>(p.z) * size.y + p.y) * size.x + p.x; };
+        std::optional<glm::ivec3> best;
+        std::size_t bestCount = 0;
+        forVoxels(grid, [&](glm::ivec3 start, std::uint8_t) {
+            if (visited[index(start)]) return;
+            std::vector<glm::ivec3> queue{start};
+            visited[index(start)] = true;
+            for (std::size_t head = 0; head < queue.size(); ++head)
+                for (const auto step : neighbors)
+                {
+                    const auto next = queue[head] + step;
+                    if (grid.get(next) && !visited[index(next)])
+                    {
+                        visited[index(next)] = true;
+                        queue.push_back(next);
+                    }
+                }
+            if (queue.size() > bestCount)
+            {
+                bestCount = queue.size();
+                best = start;
+            }
+        });
+        return best;
+    }
+
 }
 
-AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint) : original_(AircraftBlueprint::stockParts())
+const std::array<float, 256>& voxelDensities()
 {
-    for (std::size_t i = 0; i < original_.size(); ++i)
-    {
-        if (!original_[i].count()) throw std::runtime_error("Aircraft voxelization produced an empty part");
-        densities_[i] = masses[i] / (original_[i].count() * std::pow(AirplaneMesh::voxelSize, 3));
-    }
-    wingAreaScales_.fill(1.0f);
-    if (blueprint)
-    {
-        authored_ = true;
-        layout_ = blueprint->layout();
-        const auto stock = original_;
-        for (std::size_t part = 0; part < original_.size(); ++part)
-            original_[part] = blueprint->part(part);
-        for (std::size_t i = 0; i < layout_.hinges.size(); ++i)
-        {
-            if (const auto& hinge = layout_.hinges[i])
-                pivots_[i + 3] = 0.5f * (mountPoint(hinge->first) + mountPoint(hinge->last));
-            const bool vertical = i == 3;
-            controlAreaScales_[i] = static_cast<float>(planform(original_[i + 3], vertical).size()) /
-                                   planform(stock[i + 3], vertical).size();
-        }
-        for (std::size_t side = 0; side < 2; ++side)
-        {
-            constexpr int sections = AircraftIntegrity::sectionsPerWing;
-            auto stockWing = planform(stock[side + 1]);
-            stockWing.merge(planform(stock[side + 3]));
-            auto edited = planform(original_[side + 1]);
-            edited.merge(planform(original_[side + 3]));
-            std::array<int, sections> stockColumns{}, editedColumns{};
-            for (const auto& [column, point] : stockWing) ++stockColumns[wingSection(point)];
-            for (const auto& [column, point] : edited) ++editedColumns[wingSection(point)];
-            for (int i = 0; i < sections; ++i)
-                wingAreaScales_[side * sections + i] =
-                    static_cast<float>(editedColumns[i]) / std::max(1, stockColumns[i]);
-        }
-    }
+    static const auto table = [] {
+        std::array<float, 256> result{};
+        for (std::size_t i = 1; i < result.size(); ++i)
+            result[i] = voxelInfo(static_cast<std::uint8_t>(i)).mass / (cellSize * cellSize * cellSize);
+        return result;
+    }();
+    return table;
+}
+
+const AeroModel& AeroModel::stock()
+{
+    static const AeroModel model = AircraftStructure().aeroModel();
+    return model;
+}
+
+AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
+{
+    const auto& design = blueprint ? *blueprint : AircraftBlueprint::stock();
+    stock_ = design.isStock();
+    layout_ = design.layout();
+    for (std::size_t i = 0; i < design.partCount(); ++i) original_.push_back(design.part(i));
     parts_ = original_;
-    originalMass_ = blueprint ? mass() : Aircraft::mass;
+    const auto voxels = designVoxels();
+
+    const auto groups = layout_.controls.size();
+    pivots_.assign(parts_.size(), glm::vec3{0});
+    axes_.assign(parts_.size(), glm::vec3{1, 0, 0});
+    rotationSigns_.assign(parts_.size(), 1.0f);
+    controls_.resize(groups);
+    channels_.resize(groups);
+    for (std::size_t g = 0; g < groups; ++g)
+    {
+        const auto& group = layout_.controls[g];
+        const auto fitted = AircraftAnalysis::fitHinge(voxels, static_cast<std::uint8_t>(g + 1), cellSize);
+        auto point = fitted.point, axis = fitted.axis;
+        if (group.hinge && glm::distance((*group.hinge)[0], (*group.hinge)[1]) > 1e-3f)
+        {
+            point = 0.5f * ((*group.hinge)[0] + (*group.hinge)[1]);
+            axis = glm::normalize((*group.hinge)[1] - (*group.hinge)[0]);
+        }
+        pivots_[g + 1] = point;
+        axes_[g + 1] = axis;
+        // Report the hinge beside its surface; any point on the axis rotates the same way.
+        auto shown = point;
+        if (parts_[g + 1].count()) shown += axis * glm::dot(parts_[g + 1].centroid() - point, axis);
+        controls_[g] = {shown, axis, glm::vec3{0}, glm::vec3{0}, parts_[g + 1].count(), fitted.attached};
+        channels_[g].maxDeflection = group.maxDeflection;
+    }
+
+    for (const auto& engine : layout_.engines)
+    {
+        const auto mount = design.mountPosition(engine.cell);
+        auto core = engineCoreCells(parts_[0], mount);
+        const float rating = std::clamp(static_cast<float>(core.size()) / static_cast<float>(stockEngineCore()), 0.15f, 1.6f);
+        engineReports_.push_back({mount, engine.direction, 0.0f, rating, core.size()});
+        engines_.push_back({mount, frameCell(design.center(engine.cell)), std::move(core)});
+    }
+    for (std::size_t i = 0; i < layout_.wheels.size(); ++i)
+        if (const auto hub = design.wheelHub(i)) wheels_.push_back({*hub, frameCell(design.center(layout_.wheels[i].cell))});
+    if (layout_.seat) seat_ = frameCell(design.center(*layout_.seat));
+
+    // Each control group deflects so that positive deflection adds lift along its surface normal,
+    // and its assigned axes take the sign that produces a positive pitch, roll or yaw moment.
+    auto model = aeroModel();
+    for (std::size_t g = 0; g < groups; ++g)
+    {
+        glm::vec3 normal{0}, chord{0};
+        for (const auto& strip : model.strips)
+            if (strip.control == static_cast<int>(g))
+            {
+                normal += strip.normal * strip.area;
+                chord += strip.chord * strip.area;
+            }
+        normal = glm::length(normal) > 1e-4f ? glm::normalize(normal) : glm::vec3{0, 1, 0};
+        chord = glm::length(chord) > 1e-4f ? glm::normalize(chord) : glm::vec3{0, 0, -1};
+        const auto axis = axes_[g + 1];
+        auto arm = parts_[g + 1].count() ? parts_[g + 1].centroid() - pivots_[g + 1] : -chord;
+        arm -= axis * glm::dot(arm, axis);
+        if (glm::length(arm) < 0.05f) arm = -chord;
+        rotationSigns_[g + 1] = glm::dot(glm::cross(axis, arm), normal) < 0 ? 1.0f : -1.0f;
+
+        std::array<float, AircraftLayout::maxControls> deflections{};
+        const auto moment = [&](float deflection) {
+            deflections[g] = deflection;
+            const float speed = AircraftReport::referenceSpeed;
+            const float alpha = glm::radians(2.0f);
+            const glm::vec3 velocity{0, -std::sin(alpha) * speed, -std::cos(alpha) * speed};
+            return aerodynamicLoads(model, model.centerOfMass, velocity, glm::vec3{0}, 1.225f,
+                                    std::span(deflections).first(groups)).torque;
+        };
+        const auto change = (moment(0.1f) - moment(-0.1f)) / 0.2f;
+        const glm::vec3 effect{change.x, -change.z, -change.y};
+        const auto& group = layout_.controls[g];
+        for (int a = 0; a < 3; ++a)
+            if (group.axes[static_cast<std::size_t>(a)])
+                channels_[g].mix[a] = (effect[a] < 0 ? -1.0f : 1.0f) * (group.inverted ? -1.0f : 1.0f);
+        controls_[g].effect = effect;
+        controls_[g].mix = channels_[g].mix;
+    }
+    model.controls = channels_;
+    for (std::size_t i = 0; i < engineReports_.size(); ++i)
+        engineReports_[i].staticThrust = engineThrust(model.engines[i], 0.0f, 1.0f);
+    camberedWings_ = std::ranges::any_of(model.strips, [](const AeroStrip& strip) { return strip.side < 2 && strip.zeroLift > 0; });
+    intactWingArea_ = wingAreas(model, camberedWings_);
+    intactReferenceArea_ = model.referenceArea;
+    originalMass_ = mass();
+    originalAirframe_ = parts_[0].count();
     damageMaskSize_ = (count() + 7) / 8;
 }
 
-glm::vec3 AircraftStructure::mountPoint(AircraftAttachment mount) const
+glm::ivec3 AircraftStructure::frameCell(glm::vec3 point) const
 {
-    return original_[mount.part].center(mount.cell);
+    return cellIn(parts_[0], point);
 }
 
-glm::quat AircraftStructure::controlRotation(std::size_t part, const ControlSurfaces& controls) const
+glm::quat AircraftStructure::controlRotation(std::size_t part, const ControlSurfaces& commands) const
 {
-    if (part < 3) return {1, 0, 0, 0};
-    const std::array deflections{controls.aileron, -controls.aileron, -controls.elevator, -controls.rudder};
-    auto angle = deflections[part - 3];
-    auto axis = part == 6 ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0};
-    if (const auto& hinge = layout_.hinges[part - 3])
-    {
-        axis = glm::normalize(mountPoint(hinge->last) - mountPoint(hinge->first));
-        if (hinge->reversed) angle = -angle;
-    }
-    return glm::angleAxis(angle, axis);
+    if (part == 0 || part >= parts_.size()) return {1, 0, 0, 0};
+    const auto& channel = channels_[part - 1];
+    const float deflection = channel.maxDeflection * std::clamp(glm::dot(channel.mix, commands.axes()), -1.0f, 1.0f);
+    return glm::angleAxis(deflection * rotationSigns_[part], axes_[part]);
 }
 
-void AircraftStructure::reset() { parts_=original_; }
+std::vector<glm::quat> AircraftStructure::rotations(const ControlSurfaces& commands) const
+{
+    std::vector<glm::quat> result(parts_.size());
+    for (std::size_t i = 0; i < result.size(); ++i) result[i] = controlRotation(i, commands);
+    return result;
+}
+
+void AircraftStructure::reset() { parts_ = original_; }
 
 namespace
 {
-    void forOriginalVoxels(const std::array<VoxelGrid, 7>& original, const auto& visit)
+    void forOriginalVoxels(const std::vector<VoxelGrid>& original, const auto& visit)
     {
         std::size_t index = 0;
         for (std::size_t part = 0; part < original.size(); ++part)
-        {
-            const auto& grid = original[part];
-            const auto size = grid.size();
-            for (int z = 0; z < size.z; ++z)
-                for (int y = 0; y < size.y; ++y)
-                    for (int x = 0; x < size.x; ++x)
-                    {
-                        const glm::ivec3 cell{x,y,z};
-                        if (grid.get(cell)) visit(part, cell, index++);
-                    }
-        }
+            forVoxels(original[part], [&](glm::ivec3 cell, std::uint8_t) { visit(part, cell, index++); });
     }
 
     std::uint8_t voxelBit(std::size_t index) { return static_cast<std::uint8_t>(1u << (index % 8)); }
@@ -171,139 +269,120 @@ bool AircraftStructure::applyDamageMask(std::span<const std::uint8_t> mask, std:
     return true;
 }
 
-std::size_t AircraftStructure::cutSphere(const std::array<glm::vec3,7>& points, float radius)
+std::size_t AircraftStructure::cutSphere(std::span<const glm::vec3> points, float radius)
 {
-    std::size_t removed=0;
-    for (std::size_t i=0; i<parts_.size(); ++i) removed+=parts_[i].cutSphere(points[i],radius);
+    std::size_t removed = 0;
+    for (std::size_t i = 0; i < parts_.size() && i < points.size(); ++i) removed += parts_[i].cutSphere(points[i], radius);
     return removed;
 }
 
-bool AircraftStructure::cut(const std::array<glm::vec3,7>& points, float radius, std::vector<AircraftFragment>& fragments)
+bool AircraftStructure::cut(std::span<const glm::vec3> points, float radius, std::vector<AircraftFragment>& fragments)
 {
-    if (!cutSphere(points,radius)) return false;
-    auto separated=separate();
-    fragments.insert(fragments.end(),std::make_move_iterator(separated.begin()),std::make_move_iterator(separated.end()));
+    if (!cutSphere(points, radius)) return false;
+    auto separated = separate();
+    fragments.insert(fragments.end(), std::make_move_iterator(separated.begin()), std::make_move_iterator(separated.end()));
     return true;
 }
 
 bool AircraftStructure::remove(std::size_t part, glm::ivec3 cell)
 {
-    auto& grid=parts_.at(part);
+    auto& grid = parts_.at(part);
     if (!grid.get(cell)) return false;
-    grid.set(cell,0);
+    grid.set(cell, 0);
     return true;
+}
+
+std::optional<glm::ivec3> AircraftStructure::anchor() const
+{
+    if (seat_ && parts_[0].get(*seat_)) return seat_;
+    if (seat_) return std::nullopt; // Losing the cockpit releases everything.
+    return largestComponent(parts_[0]);
 }
 
 std::vector<AircraftFragment> AircraftStructure::separate()
 {
     std::vector<AircraftFragment> fragments;
-    for (std::size_t i=0; i<parts_.size(); ++i)
+    const auto core = anchor();
+    const auto corePoint = core ? parts_[0].center(*core) : glm::vec3{0};
+    for (std::size_t i = 0; i < parts_.size(); ++i)
     {
-        auto separated=parts_[i].detach([&](glm::vec3 p) {
-            if (i == 0)
-            {
-                if (layout_.seat) return glm::distance(p, mountPoint(*layout_.seat)) < 0.01f;
-                return std::abs(p.x)<0.25f && std::abs(p.y)<0.3f && p.z>-0.7f && p.z<0.3f;
-            }
-            if (i<=2)
-            {
-                auto root=p; root.x=std::copysign(0.45f,p.x);
-                return (std::abs(p.x)<0.71f && occupied(parts_[0],root)) || (authored_ && touches(parts_[0], p));
-            }
-            if (const auto& hinge = layout_.hinges[i - 3])
-            {
-                const auto first = mountPoint(hinge->first);
-                const auto axis = mountPoint(hinge->last) - first;
-                const auto nearest = first + axis * std::clamp(glm::dot(p - first, axis) / glm::dot(axis, axis), 0.0f, 1.0f);
-                const auto& parent = parts_[hinge->first.part];
-                return glm::distance(p, nearest) <= parent.cellSize() * 1.8f && occupied(parent, nearest);
-            }
-            if (i<=4)
-            {
-                const auto& wing=parts_[i-2];
-                return occupied(wing,{p.x,-0.15f,AirplaneMesh::wingHinge-0.08f});
-            }
-            if (i==5) return occupied(parts_[0],{p.x,0.15f,AirplaneMesh::tailHinge-0.08f});
-            return occupied(parts_[0],{0,p.y,AirplaneMesh::finHinge-0.08f});
+        auto separated = parts_[i].detach([&](glm::vec3 p) {
+            if (i == 0) return core && glm::distance(p, corePoint) < cellSize * 0.1f;
+            // A control surface stays while it touches the surviving airframe.
+            const auto& frame = parts_[0];
+            return std::ranges::any_of(neighbors, [&](glm::ivec3 step) {
+                return occupied(frame, p + glm::vec3{step} * cellSize);
+            });
         });
-        for (auto& grid : separated) fragments.push_back({std::move(grid),densities_[i],i});
+        for (auto& grid : separated) fragments.push_back({std::move(grid), i});
     }
     return fragments;
 }
 
-float AircraftStructure::crushForce(std::size_t part, glm::vec3 center)
+float AircraftStructure::crushForce(std::uint8_t material, bool movable)
 {
-    // Load per 0.1 m voxel cross-section while crushing. Calibrated so a straight
-    // dive absorbs roughly: engine bay ~0.6 MJ, cabin and tail cone ~0.9 MJ.
-    // About 55 m/s therefore consumes the whole airframe; 30 m/s stops in the engine bay.
-    if (part==0) return center.z<-2.4f ? 4000.0f : 1800.0f;
-    if (part<=2) return 900.0f;
-    return 500.0f;
+    // Load per 0.1 m voxel cross-section while crushing. Calibrated so a straight dive
+    // absorbs roughly: engine bay ~0.6 MJ, cabin and tail cone ~0.9 MJ.
+    return voxelInfo(material).crushForce * (movable ? 0.55f : 1.0f);
 }
 
 std::vector<StructuralVoxel> AircraftStructure::voxels() const
 {
     std::vector<StructuralVoxel> result;
     result.reserve(count());
-    for (std::size_t i=0; i<parts_.size(); ++i)
-    {
-        const auto& grid=parts_[i];
-        const auto size=grid.size();
-        for (int z=0; z<size.z; ++z) for (int y=0; y<size.y; ++y) for (int x=0; x<size.x; ++x)
-        {
-            const glm::ivec3 cell{x,y,z};
-            if (const auto material=grid.get(cell))
-            {
-                const auto center=grid.center(cell);
-                result.push_back({center,cell,static_cast<std::uint8_t>(i),material,crushForce(i,center)});
-            }
-        }
-    }
+    for (std::size_t i = 0; i < parts_.size(); ++i)
+        forVoxels(parts_[i], [&](glm::ivec3 cell, std::uint8_t material) {
+            result.push_back({parts_[i].center(cell), cell, static_cast<std::uint8_t>(i), material, crushForce(material, i != 0)});
+        });
+    return result;
+}
+
+std::vector<DesignVoxel> AircraftStructure::designVoxels() const
+{
+    std::vector<DesignVoxel> result;
+    for (std::size_t i = 0; i < parts_.size(); ++i)
+        forVoxels(parts_[i], [&](glm::ivec3 cell, std::uint8_t material) {
+            result.push_back({parts_[i].center(cell), material, static_cast<std::uint8_t>(i)});
+        });
     return result;
 }
 
 std::size_t AircraftStructure::count() const
 {
-    std::size_t total=0;
-    for (const auto& grid : parts_) total+=grid.count();
+    std::size_t total = 0;
+    for (const auto& grid : parts_) total += grid.count();
     return total;
 }
 
 float AircraftStructure::mass() const
 {
-    float result=0;
-    for (std::size_t i=0; i<parts_.size(); ++i)
-        result += partMass(i);
+    float result = 0;
+    for (std::size_t i = 0; i < parts_.size(); ++i) result += partMass(i);
     return result;
 }
 
 float AircraftStructure::partMass(std::size_t part) const
 {
-    return densities_.at(part) * std::pow(parts_.at(part).cellSize(), 3) * parts_[part].count();
+    float result = 0;
+    forVoxels(parts_.at(part), [&](glm::ivec3, std::uint8_t material) { result += voxelInfo(material).mass; });
+    return result;
 }
 
 bool AircraftStructure::fatalDamage() const
 {
-    return (layout_.seat && !parts_[0].get(layout_.seat->cell)) ||
-           parts_[0].count() < original_[0].count() * fatalAirframeFraction ||
+    return (seat_ && !parts_[0].get(*seat_)) ||
+           parts_[0].count() < originalAirframe_ * fatalAirframeFraction ||
            mass() < originalMass_ * fatalMassFraction;
 }
 
 std::vector<AircraftVoxel> AircraftStructure::obliterate()
 {
-    std::size_t total = 0;
-    for (const auto& grid : parts_) total += grid.count();
     std::vector<AircraftVoxel> result;
-    result.reserve(total);
+    result.reserve(count());
     for (std::size_t i = 0; i < parts_.size(); ++i)
     {
         auto& grid = parts_[i];
-        const auto size = grid.size();
-        for (int z = 0; z < size.z; ++z) for (int y = 0; y < size.y; ++y) for (int x = 0; x < size.x; ++x)
-        {
-            const glm::ivec3 p{x,y,z};
-            if (const auto material = grid.get(p)) result.push_back({grid.center(p), material, i});
-        }
+        forVoxels(grid, [&](glm::ivec3 cell, std::uint8_t material) { result.push_back({grid.center(cell), material, i}); });
         grid.clear();
     }
     return result;
@@ -312,76 +391,92 @@ std::vector<AircraftVoxel> AircraftStructure::obliterate()
 std::vector<BoxCollider> AircraftStructure::colliders() const
 {
     std::vector<BoxCollider> result;
-    for (std::size_t i=0; i<parts_.size(); ++i)
+    for (const auto& grid : parts_)
     {
-        auto boxes=parts_[i].boxes(densities_[i]);
-        result.insert(result.end(),boxes.begin(),boxes.end());
+        auto boxes = grid.boxes(voxelDensities());
+        result.insert(result.end(), boxes.begin(), boxes.end());
     }
     return result;
 }
 
+std::optional<glm::vec3> AircraftStructure::wheelHub(std::size_t wheel) const
+{
+    const auto& design = wheels_.at(wheel);
+    if (!parts_[0].get(design.cell)) return std::nullopt;
+    return design.hub;
+}
+
+AeroModel AircraftStructure::aeroModel() const
+{
+    AeroModel model;
+    const auto voxels = designVoxels();
+    const auto massSummary = AircraftAnalysis::massProperties(voxels, cellSize);
+    model.mass = massSummary.mass;
+    model.centerOfMass = massSummary.center;
+    model.inertia = massSummary.mass > 0 ? massSummary.inertia : glm::mat3{1};
+    AircraftAnalysis::liftingSurfaces(voxels, cellSize, model);
+    AircraftAnalysis::bodyDrag(voxels, cellSize, model);
+    // The flight assist predicts lift from the whole airframe's lift curve, tail and downwash included.
+    if (model.referenceArea > 0)
+    {
+        constexpr float speed = 40.0f, step = 0.07f;
+        const float pressureArea = 0.5f * 1.225f * speed * speed * model.referenceArea;
+        const auto lift = [&](float alpha) {
+            const glm::vec3 velocity{0, -std::sin(alpha) * speed, -std::cos(alpha) * speed};
+            const auto loads = aerodynamicLoads(model, model.centerOfMass, velocity, glm::vec3{0}, 1.225f, {});
+            return glm::dot(loads.force, glm::vec3{0, std::cos(alpha), -std::sin(alpha)}) / pressureArea;
+        };
+        const float zero = lift(0.0f);
+        const float slope = (lift(step) - zero) / step;
+        if (slope > 0.1f)
+        {
+            model.zeroLift = zero;
+            model.liftSlope = slope;
+        }
+    }
+    model.intactReferenceArea = intactReferenceArea_ > 0 ? intactReferenceArea_ : model.referenceArea;
+    model.controls = channels_;
+    for (std::size_t i = 0; i < engines_.size(); ++i)
+    {
+        const auto& engine = engines_[i];
+        float health = parts_[0].get(engine.cell) ? 1.0f : 0.0f;
+        if (health > 0 && !engine.core.empty())
+        {
+            const auto alive = std::ranges::count_if(engine.core, [&](glm::ivec3 cell) { return parts_[0].get(cell) != 0; });
+            health = static_cast<float>(alive) / static_cast<float>(engine.core.size());
+        }
+        const auto& mount = layout_.engines[i];
+        model.engines.push_back({engine.mount, mount.direction, mount.kind, engineReports_[i].rating, health});
+    }
+    return model;
+}
+
 void AircraftStructure::updateAircraft(Aircraft& aircraft) const
 {
-    aircraft.currentMass=std::max(0.1f,mass());
-    auto& integrity=aircraft.integrity;
-    const auto surviving = [&](std::size_t part) {
-        const auto initial = original_[part].count();
-        return initial ? static_cast<float>(parts_[part].count()) / initial : 0.0f;
-    };
-    integrity.airframe = surviving(0);
-    integrity.engine = layout_.useStockEquipment ? regionFraction(parts_[0], original_[0], -4, -2.4f) : 0.0f;
-    aircraft.engineKind = layout_.engineKind;
-    const auto attached = [&](AircraftAttachment mount) { return parts_[mount.part].get(mount.cell) != 0; };
-    if (const auto& engine = layout_.engine)
+    aircraft.currentMass = std::max(0.1f, mass());
+    aircraft.aero = aeroModel();
+    auto& integrity = aircraft.integrity;
+    integrity.airframe = originalAirframe_ ? static_cast<float>(parts_[0].count()) / originalAirframe_ : 0.0f;
+    const auto wingArea = wingAreas(aircraft.aero, camberedWings_);
+    for (std::size_t side = 0; side < 2; ++side)
+        integrity.wings[side] = intactWingArea_[side] > 0 ? std::min(1.0f, wingArea[side] / intactWingArea_[side]) : 0.0f;
+    integrity.engine = 0;
+    for (const auto& engine : aircraft.aero.engines) integrity.engine += engine.health;
+    if (!aircraft.aero.engines.empty()) integrity.engine /= static_cast<float>(aircraft.aero.engines.size());
+    aircraft.thrustMount = engines_.empty() ? std::nullopt : std::optional{engines_.front().mount};
+
+    aircraft.wheelCount = static_cast<unsigned int>(std::min(wheels_.size(), LandingGear::maxWheels));
+    aircraft.installedGear = static_cast<std::uint8_t>((1u << aircraft.wheelCount) - 1);
+    aircraft.steerableGear = aircraft.standardGear = 0;
+    for (std::size_t i = 0; i < aircraft.wheelCount; ++i)
     {
-        integrity.engine = attached(*engine) ? 1.0f : 0.0f;
-        aircraft.thrustMount = mountPoint(*engine);
-        aircraft.thrustDirection = layout_.thrustDirection;
+        const auto& mount = layout_.wheels[i];
+        aircraft.gearHubs[i] = wheels_[i].hub;
+        if (mount.steerable) aircraft.steerableGear |= 1u << i;
+        if (mount.brakes) aircraft.standardGear |= 1u << i;
+        if (!parts_[0].get(wheels_[i].cell)) aircraft.failedGear |= static_cast<std::uint8_t>(1u << i);
     }
-    aircraft.steerableGear = layout_.steerableGear;
-    aircraft.installedGear = layout_.useStockEquipment ? LandingGear::allWheels : 0u;
-    aircraft.standardGear = LandingGear::stockStandardWheels;
-    for (std::size_t i = 0; i < layout_.gear.size(); ++i)
-        if (const auto& wheel = layout_.gear[i])
-        {
-            aircraft.installedGear |= 1u << i;
-            aircraft.standardGear |= 1u << i;
-            aircraft.gearHubs[i] = mountPoint(*wheel) - glm::vec3{0, LandingGear::mountDrop, 0};
-            if (!attached(*wheel)) aircraft.failedGear |= 1u << i;
-        }
-        else if (!layout_.useStockEquipment) aircraft.failedGear |= 1u << i;
-    integrity.elevator = surviving(5);
-    integrity.rudder = surviving(6);
-    for (std::size_t i = 0; i < aircraft.controlScale.size(); ++i)
-    {
-        const auto hinge = layout_.hinges[i];
-        const auto referenceAxis = i == 3 ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0};
-        const float alignment = hinge ? (hinge->reversed ? -1.0f : 1.0f) * glm::dot(referenceAxis,
-            glm::normalize(mountPoint(hinge->last) - mountPoint(hinge->first))) : 1.0f;
-        aircraft.controlScale[i] = alignment * controlAreaScales_[i];
-    }
-    integrity.referenceWingCenter=glm::vec3{0};
-    for (int side=0; side<2; ++side)
-    {
-        integrity.ailerons[side] = surviving(side + 3);
-        auto baseline=planform(original_[side+1]), remaining=planform(parts_[side+1]);
-        baseline.merge(planform(original_[side+3])); remaining.merge(planform(parts_[side+3]));
-        for (int section=0; section<AircraftIntegrity::sectionsPerWing; ++section)
-        {
-            int total=0, alive=0;
-            glm::vec3 centroid{0};
-            glm::vec3 baselineCentroid{0};
-            for (const auto& [cell,p] : baseline) if (wingSection(p) == section) { ++total; baselineCentroid+=p; }
-            for (const auto& [cell,p] : remaining) if (wingSection(p) == section) { ++alive; centroid+=p; }
-            auto& strip=integrity.wings[side*AircraftIntegrity::sectionsPerWing+section];
-            strip.areaScale = wingAreaScales_[side * AircraftIntegrity::sectionsPerWing + section];
-            strip.fraction=total ? std::min(1.0f,static_cast<float>(alive)/total) : 0;
-            if (alive) strip.center=centroid/static_cast<float>(alive);
-            if (total) integrity.referenceWingCenter+=baselineCentroid/static_cast<float>(total*integrity.wings.size());
-        }
-    }
-    integrity.referenceWingCenter.x = 0;
     // A missing engine still allows a glide. Loss of the central airframe ends pilot control.
-    aircraft.crashed=fatalDamage();
-    if (aircraft.crashed) aircraft.throttle=aircraft.enginePower=0;
+    aircraft.crashed = fatalDamage();
+    if (aircraft.crashed) aircraft.throttle = aircraft.enginePower = 0;
 }

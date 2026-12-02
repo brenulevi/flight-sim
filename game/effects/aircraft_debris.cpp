@@ -10,7 +10,7 @@ AircraftDebris::AircraftDebris() : system_(std::make_shared<ParticleSystem>(capa
 void AircraftDebris::clear() { system_->clear(); heights_.clear(); }
 
 void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState& body,
-                          const StaticImpact& impact, const std::array<glm::quat,7>& rotations, const std::array<glm::vec3,7>& pivots)
+                          const StaticImpact& impact, std::span<const glm::quat> rotations, std::span<const glm::vec3> pivots)
 {
     heights_.clear();
     std::vector<ParticleSpawn> burst;
@@ -25,8 +25,9 @@ void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState
     const auto drift=tangent*(0.18f/std::max(1.0f,glm::length(tangent)/60.0f));
     for (const auto& voxel : voxels.first(std::min(voxels.size(),capacity)))
     {
-        const auto hinge=pivots[voxel.part];
-        const auto local=hinge+rotations[voxel.part]*(voxel.center-hinge);
+        const bool moving=voxel.part<rotations.size() && voxel.part<pivots.size();
+        const auto hinge=moving ? pivots[voxel.part] : glm::vec3{0};
+        const auto local=moving ? hinge+rotations[voxel.part]*(voxel.center-hinge) : voxel.center;
         const auto world=body.transform.position+body.transform.rotation*local;
         const auto jitter=glm::vec3{sample()*2-1,sample()*2-1,sample()*2-1};
         const auto offset=world-impact.point;
@@ -37,7 +38,7 @@ void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState
         // dive's incoming velocity from immediately burying the whole debris cloud.
         particle.position=world+impact.normal*0.08f;
         particle.velocity=drift+impact.normal*(4+sample()*7)*energy+direction*(3+sample()*9)*energy+jitter*(2*energy);
-        particle.color={AirplaneMesh::palette[voxel.material],1};
+        particle.color={AirplaneMesh::voxelColors()[voxel.material],1};
         particle.radius=particle.endRadius=AirplaneMesh::voxelSize*0.5f;
         particle.lifetime=5+sample()*3;
         particle.fadeOutFraction=0.75f;

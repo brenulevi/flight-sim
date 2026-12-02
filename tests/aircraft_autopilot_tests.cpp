@@ -62,7 +62,6 @@ namespace
         auto& aircraft = entities.emplace<Aircraft>(entity);
         structure.updateAircraft(aircraft);
         physics.attachCompound(entity, structure.colliders(), Aircraft::mass, {.damping=0});
-        aircraft.aerodynamicReferenceCenter = physics.bodyState(entity).centerOfMass;
         physics.resetBody(entity, {position, rotation}, direction * AircraftAutopilot::cruiseSpeed, glm::vec3{0});
         float minClearance = 10000;
         float maxRadiusError = 0;

@@ -72,11 +72,14 @@ public:
     Aircraft& state() { return entities_.get<Aircraft>(entity_); }
     const Aircraft& state() const { return entities_.get<Aircraft>(entity_); }
     const Transform& transform() const { return entities_.get<Transform>(entity_); }
-    const std::array<entt::entity, 2>& wings() const { return wings_; }
+    // The smooth stock wing meshes, shown until the airframe is first damaged.
+    std::span<const entt::entity> wings() const { return stockWings_; }
+    std::span<const entt::entity> surfaces() const { return surfaces_; }
 
 private:
-    std::array<glm::quat,7> rotations() const;
-    std::vector<AircraftVoxel> cutVoxels(glm::vec3 localPoint, float radius, const std::array<glm::quat,7>& parts);
+    std::vector<glm::quat> rotations() const;
+    std::vector<AircraftVoxel> cutVoxels(glm::vec3 localPoint, float radius, std::span<const glm::quat> parts);
+    entt::entity partEntity(std::size_t part) const { return part == 0 ? entity_ : surfaces_[part - 1]; }
     void setCrushing(bool crushing);
     void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
     void syncCollider();
@@ -90,15 +93,16 @@ private:
     entt::entity entity_ = entt::null;
     entt::entity emitter_ = entt::null;
     entt::entity smokeEmitter_ = entt::null;
-    entt::entity engineModel_ = entt::null;
-    std::array<entt::entity, 2> wings_;
-    std::array<entt::entity, 4> surfaces_;
-    std::array<entt::entity, LandingGear::hubs.size()> wheels_{entt::null, entt::null, entt::null};
-    std::array<float, LandingGear::hubs.size()> gearCompression_{};
+    std::vector<entt::entity> stockWings_;
+    std::vector<entt::entity> surfaces_;
+    std::vector<entt::entity> engineModels_;
+    std::vector<entt::entity> wheels_;
+    std::array<float, LandingGear::maxWheels> gearCompression_{};
     AircraftStructure structure_;
     AircraftCrush crush_;
-    std::array<std::shared_ptr<const Mesh>,7> originalMeshes_;
-    std::array<std::size_t,7> meshedCounts_{};
+    std::vector<std::shared_ptr<const Mesh>> originalMeshes_;
+    std::vector<std::size_t> meshedCounts_;
+    bool voxelAirframe_ = false; // Part 0 shows its voxels instead of the smooth stock meshes.
     struct Debris { entt::entity entity; float remaining; };
     std::vector<Debris> debris_;
     std::optional<AircraftDebris> voxelDebris_;

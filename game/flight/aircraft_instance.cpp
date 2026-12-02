@@ -21,8 +21,11 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
                                    const AircraftBlueprint* blueprint)
     : entities_(entities),physics_(physics),terrain_(terrain),structure_(blueprint),crush_(terrain),runwayStart_(runwayStart)
 {
+    const auto parts = structure_.partCount();
+    const auto pivots = structure_.pivots();
+    const bool smooth = material && structure_.stockAppearance();
     std::optional<AirplaneMesh> meshes;
-    if (material && !blueprint) meshes.emplace();
+    if (smooth) meshes.emplace();
     const auto create=[&](auto mesh,entt::entity parent,glm::vec3 position) {
         const auto e=entities_.create();
         entities_.emplace<Transform>(e,Transform{position});
@@ -30,44 +33,37 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
         if (parent!=entt::null) entities_.emplace<Parent>(e,parent);
         return e;
     };
-    const auto& pivots = structure_.pivots();
+    originalMeshes_.resize(parts);
+    meshedCounts_.resize(parts);
     if (material)
-    {
-        if (blueprint)
+        for (std::size_t i = 0; i < parts; ++i)
         {
-            for (std::size_t i = 0; i < originalMeshes_.size(); ++i)
-                if (structure_.part(i).count())
-                    originalMeshes_[i] = AirplaneMesh::uploadVoxels(structure_.part(i), -pivots[i]);
+            if (smooth && i == 0) originalMeshes_[i] = meshes->airframe();
+            else if (smooth && i <= 4) originalMeshes_[i] = meshes->surface(i - 1);
+            else if (structure_.part(i).count()) originalMeshes_[i] = AirplaneMesh::uploadVoxels(structure_.part(i), -pivots[i]);
         }
-        else
-        {
-            originalMeshes_[0] = meshes->airframe();
-            for (std::size_t i = 0; i < wings_.size(); ++i) originalMeshes_[i + 1] = meshes->wing(i);
-            for (std::size_t i = 0; i < surfaces_.size(); ++i) originalMeshes_[i + 3] = meshes->surface(i);
-        }
-    }
     entity_ = create(originalMeshes_[0], entt::null, glm::vec3{0});
     entities_.emplace<Aircraft>(entity_).aim = directionFromAngles(-0.5f, 0);
-    for (std::size_t i = 0; i < wings_.size(); ++i)
-        wings_[i] = create(originalMeshes_[i + 1], entity_, pivots[i + 1]);
-    for (std::size_t i = 0; i < surfaces_.size(); ++i)
-    {
-        const auto parent = AircraftLayout::controlParents[i];
-        surfaces_[i] = create(originalMeshes_[i + 3], parent ? wings_[parent - 1] : entity_, pivots[i + 3] - pivots[parent]);
-    }
+    if (smooth)
+        for (std::size_t i = 0; i < 2; ++i)
+            stockWings_.push_back(create(meshes->wing(i), entity_, AirplaneMesh::wingCenters[i]));
+    for (std::size_t i = 1; i < parts; ++i)
+        surfaces_.push_back(create(originalMeshes_[i], entity_, pivots[i]));
     if (material)
     {
         const auto& layout = structure_.layout();
-        if (layout.engine)
+        for (std::size_t i = 0; i < layout.engines.size(); ++i)
         {
-            const auto pose = AirplaneMesh::engineTransform(structure_.mountPoint(*layout.engine), layout.engineMountNormal);
-            engineModel_ = create(AirplaneMesh::engine(layout.engineKind), entity_, pose.position);
-            entities_.get<Transform>(engineModel_) = pose;
+            const auto& mount = layout.engines[i];
+            const auto pose = AirplaneMesh::engineTransform(structure_.engines()[i].mount, mount.normal);
+            const auto model = create(AirplaneMesh::engine(mount.kind), entity_, pose.position);
+            entities_.get<Transform>(model) = pose;
+            engineModels_.push_back(model);
         }
-        for (std::size_t i = 0; i < wheels_.size(); ++i)
+        for (std::size_t i = 0; i < layout.wheels.size() && i < LandingGear::maxWheels; ++i)
         {
-            const auto& mount = structure_.layout().gear[i];
-            wheels_[i] = create(AirplaneMesh::landingGear(i, bool(mount)), entity_, LandingGear::hubs[i]);
+            const auto hub = structure_.wheelHub(i);
+            wheels_.push_back(create(AirplaneMesh::landingGear(layout.wheels[i].strut), entity_, hub.value_or(glm::vec3{0})));
         }
         voxelDebris_.emplace();
         emitter_ = entities_.create();
@@ -77,11 +73,13 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
         entities_.emplace<ParticleEmitter>(smokeEmitter_, engineSmoke_);
         smokeRandom_.seed(entt::to_integral(entity_) + 1u);
     }
+    for (std::size_t i = 0; i < parts; ++i) meshedCounts_[i] = structure_.part(i).count();
     if (simulated)
     {
         physics_.attachCompound(entity_,structure_.colliders(),structure_.mass(),bodyProperties);
         reset();
     }
+    else structure_.updateAircraft(state());
 }
 
 AircraftInstance::~AircraftInstance()
@@ -89,23 +87,20 @@ AircraftInstance::~AircraftInstance()
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     if (emitter_ != entt::null) entities_.destroy(emitter_);
     if (smokeEmitter_ != entt::null) entities_.destroy(smokeEmitter_);
-    if (engineModel_ != entt::null) entities_.destroy(engineModel_);
-    for (const auto wheel : wheels_) if (wheel != entt::null) entities_.destroy(wheel);
+    for (const auto model : engineModels_) entities_.destroy(model);
+    for (const auto wheel : wheels_) entities_.destroy(wheel);
     for (const auto surface : surfaces_) entities_.destroy(surface);
-    for (const auto wing : wings_) entities_.destroy(wing);
+    for (const auto wing : stockWings_) entities_.destroy(wing);
     entities_.destroy(entity_);
 }
 
 void AircraftInstance::setVisible(bool visible)
 {
-    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
-    for (const auto part : parts)
-        if (auto* renderer = entities_.try_get<MeshRenderer>(part)) renderer->visible = visible && bool(renderer->mesh);
-    if (engineModel_ != entt::null)
-        entities_.get<MeshRenderer>(engineModel_).visible = visible && state().integrity.engine > 0;
-    for (std::size_t i = 0; i < wheels_.size(); ++i)
-        if (auto* renderer = entities_.try_get<MeshRenderer>(wheels_[i]))
-            renderer->visible = visible && !(state().failedGear & (1u << i));
+    for (std::size_t i = 0; i < structure_.partCount(); ++i)
+        if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i))) renderer->visible = visible && bool(renderer->mesh);
+    for (const auto wing : stockWings_)
+        if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = visible && !voxelAirframe_;
+    animate();
 }
 
 void AircraftInstance::setReplicaPose(const BodyState& body)
@@ -115,7 +110,7 @@ void AircraftInstance::setReplicaPose(const BodyState& body)
     gearCompression_.fill(0.0f);
     if (state().grounded)
     {
-        for (std::size_t i = 0; i < wheels_.size(); ++i)
+        for (std::size_t i = 0; i < state().wheelCount; ++i)
         {
             const auto hub = body.transform.position + body.transform.rotation * state().gearHubs[i];
             gearCompression_[i] = std::clamp(terrain_.heightAt(hub.x, hub.z) - hub.y + LandingGear::tireRadius,
@@ -132,16 +127,18 @@ void AircraftInstance::restoreStructure()
     previousSmokeOrigin_.reset();
     smokeCredit_ = 0;
     structure_.reset();
-    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
-    for (std::size_t i=0; i<parts.size(); ++i)
+    voxelAirframe_ = false;
+    for (std::size_t i = 0; i < structure_.partCount(); ++i)
     {
-        if (auto* renderer = entities_.try_get<MeshRenderer>(parts[i]))
+        if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i)))
         {
             renderer->mesh = originalMeshes_[i];
             renderer->visible = bool(renderer->mesh);
         }
+        meshedCounts_[i] = structure_.part(i).count();
     }
-    for (std::size_t i=0; i<meshedCounts_.size(); ++i) meshedCounts_[i]=structure_.part(i).count();
+    for (const auto wing : stockWings_)
+        if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = true;
     damageRevision_ = 0;
     damageMask_.clear();
 }
@@ -156,8 +153,8 @@ void AircraftInstance::updateVisualEffects(float seconds)
 
     constexpr float smokeThreshold = 0.60f;
     const auto& aircraft = state();
-    const auto& layout = structure_.layout();
-    const bool missingEngine = layout.engine ? aircraft.integrity.engine <= 0.0f : !layout.useStockEquipment;
+    // A wrecked engine keeps burning; only a design without engines never smokes.
+    const bool missingEngine = aircraft.aero.engines.empty();
     const float severity = std::clamp(1.0f - aircraft.integrity.engine / smokeThreshold, 0.0f, 1.0f);
     if (missingEngine || !(severity > 0) || aircraft.obliterated || !entities_.get<MeshRenderer>(entity_).visible)
     {
@@ -238,21 +235,21 @@ void AircraftInstance::reset()
     else physics_.replaceCompound(entity_,structure_.colliders(),structure_.mass());
     aircraft=Aircraft{};
     structure_.updateAircraft(aircraft);
-    aircraft.aerodynamicReferenceCenter=physics_.bodyState(entity_).centerOfMass;
     aircraft.aim=directionFromAngles(heading,0);
     const auto yaw=glm::angleAxis(-heading,glm::vec3{0,1,0});
     const auto trim=glm::angleAxis(glm::radians(1.8f),glm::vec3{1,0,0});
     Transform spawn{position, yaw * trim};
     float speed = 55.0f;
-    if (runwayStart_ && terrain_.hasAirfield())
+    const auto hubs = std::span(aircraft.gearHubs).first(aircraft.wheelCount);
+    if (runwayStart_ && terrain_.hasAirfield() && !hubs.empty())
     {
         // Craters persist after a restart. Find an intact spot with runway ahead.
         for (float z = Airfield::startZ; z > Airfield::southEnd - 200.0f; z -= 8.0f)
         {
-            if (std::ranges::any_of(aircraft.gearHubs, [&](const auto& hub) {
+            if (std::ranges::any_of(hubs, [&](const auto& hub) {
                 return terrain_.heightAt(Airfield::centerX + hub.x, z + hub.z) != Airfield::elevation;
             })) continue;
-            const float wheelY = std::ranges::min(aircraft.gearHubs, {}, &glm::vec3::y).y;
+            const float wheelY = std::ranges::min(hubs, {}, &glm::vec3::y).y;
             spawn = {{Airfield::centerX, Airfield::elevation - wheelY + LandingGear::tireRadius - 0.07f, z}};
             speed = 0.0f;
             aircraft.aim = {0, 0, -1};
@@ -272,11 +269,9 @@ void AircraftInstance::reset()
     animate();
 }
 
-std::array<glm::quat,7> AircraftInstance::rotations() const
+std::vector<glm::quat> AircraftInstance::rotations() const
 {
-    std::array<glm::quat,7> result;
-    for (std::size_t i=0; i<result.size(); ++i) result[i]=structure_.controlRotation(i, state().surfaces);
-    return result;
+    return structure_.rotations(state().surfaces);
 }
 
 void AircraftInstance::setCrushing(bool crushing)
@@ -294,7 +289,7 @@ void AircraftInstance::crash(const StaticImpact& impact)
     if (state().obliterated) return;
     const auto body=physics_.bodyState(entity_);
     const auto local=glm::conjugate(body.transform.rotation)*(impact.point-body.transform.position);
-    std::array<glm::vec3,7> points;
+    std::vector<glm::vec3> points(structure_.partCount());
     for (std::size_t i=0; i<points.size(); ++i)
         points[i]=structure_.pivots()[i]+glm::conjugate(structure_.controlRotation(i, state().surfaces))*(local-structure_.pivots()[i]);
     const float radius=std::clamp(0.16f+impact.closingSpeed*0.018f,0.22f,1.65f);
@@ -353,8 +348,7 @@ bool AircraftInstance::collisionImpact(glm::vec3 localPoint, glm::vec3 normal, f
     // Scale the volume of the cut with the energy absorbed by this airframe.
     const float radius = std::min(0.45f * std::cbrt(energy / 12000.0f), 2.5f);
     // Compound colliders use the undeformed voxel grid, including the control surfaces.
-    std::array<glm::quat,7> colliderRotations;
-    colliderRotations.fill(glm::quat{1,0,0,0});
+    const std::vector<glm::quat> colliderRotations(structure_.partCount(), glm::quat{1,0,0,0});
     const auto chips = cutVoxels(localPoint,radius,colliderRotations);
     if (chips.empty()) return false;
     if (voxelDebris_)
@@ -367,7 +361,7 @@ bool AircraftInstance::collisionImpact(glm::vec3 localPoint, glm::vec3 normal, f
 }
 
 std::vector<AircraftVoxel> AircraftInstance::cutVoxels(glm::vec3 localPoint, float radius,
-                                                      const std::array<glm::quat,7>& parts)
+                                                      std::span<const glm::quat> parts)
 {
     std::vector<AircraftVoxel> chips;
     for (std::size_t i = 0; i < parts.size(); ++i)
@@ -412,7 +406,7 @@ void AircraftInstance::beforeStep(float seconds, const TerrainCollision* collisi
     constexpr glm::vec3 reach{12.0f};
     const bool stale=collision && collision->stale(body.transform.position-reach,body.transform.position+reach);
     auto step=crush_.predict(body,physics_.massProperties(entity_),seconds,stale);
-    if (step.contact && aircraft.failedGear == LandingGear::allWheels)
+    if (step.contact && aircraft.installedGear && (aircraft.failedGear & aircraft.installedGear) == aircraft.installedGear)
     {
         aircraft.crashed = true;
         aircraft.throttle = 0.0f;
@@ -493,13 +487,19 @@ void AircraftInstance::commitDamage()
 
 void AircraftInstance::refreshDamageMeshes()
 {
-    const std::array parts{entity_,wings_[0],wings_[1],surfaces_[0],surfaces_[1],surfaces_[2],surfaces_[3]};
-    for (std::size_t i=0; i<parts.size(); ++i)
+    for (std::size_t i=0; i<structure_.partCount(); ++i)
     {
         const auto count=structure_.part(i).count();
         if (count==meshedCounts_[i]) continue;
         meshedCounts_[i]=count;
-        if (auto* renderer = entities_.try_get<MeshRenderer>(parts[i]))
+        if (i == 0 && !voxelAirframe_)
+        {
+            // The smooth stock airframe and wings give way to the voxels that remain.
+            voxelAirframe_ = true;
+            for (const auto wing : stockWings_)
+                if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = false;
+        }
+        if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i)))
         {
             renderer->visible = count != 0;
             if (renderer->visible) renderer->mesh = AirplaneMesh::uploadVoxels(structure_.part(i),-structure_.pivots()[i]);
@@ -544,10 +544,13 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         const auto e=entities_.create();
         entities_.emplace<Transform>(e,Transform{worldCenter,orientation});
         if (material) entities_.emplace<MeshRenderer>(e,AirplaneMesh::uploadVoxels(fragment.voxels,-center),material);
-        const float mass=count*std::pow(fragment.voxels.cellSize(),3)*fragment.density;
+        float mass=0;
+        const auto extent=fragment.voxels.size();
+        for (int z=0; z<extent.z; ++z) for (int y=0; y<extent.y; ++y) for (int x=0; x<extent.x; ++x)
+            if (const auto voxel=fragment.voxels.get({x,y,z})) mass+=voxelInfo(voxel).mass;
         // A compound of merged voxel boxes keeps a torn wing shaped like a wing, so it
         // tumbles and slides instead of rolling like a crate.
-        physics_.attachCompound(e,fragment.voxels.boxes(fragment.density,-center),mass,{.friction=0.6f,.restitution=0,.damping=0.04f});
+        physics_.attachCompound(e,fragment.voxels.boxes(voxelDensities(),-center),mass,{.friction=0.6f,.restitution=0,.damping=0.04f});
         const auto offset=worldCenter-(body.transform.position+body.transform.rotation*body.centerOfMass);
         physics_.resetBody(e,{worldCenter,orientation},body.linearVelocity+glm::cross(body.angularVelocity,offset),body.angularVelocity);
         debris_.push_back({e,16});
@@ -582,10 +585,9 @@ void AircraftInstance::obliterate(const BodyState& body, std::vector<AircraftFra
     aircraft.recovering=false;
     aircraft.grounded=aircraft.wheelBrake=false;
     aircraft.surfaces={};
-    aircraft.integrity=AircraftIntegrity{};
-    for (auto& section : aircraft.integrity.wings) section.fraction=0;
-    aircraft.integrity.ailerons={0,0};
-    aircraft.integrity.airframe=aircraft.integrity.engine=aircraft.integrity.elevator=aircraft.integrity.rudder=0;
+    aircraft.integrity.wings={0,0};
+    aircraft.integrity.airframe=aircraft.integrity.engine=0;
+    for (auto& engine : aircraft.aero.engines) engine.health=0;
     setVisible(false);
     animate();
 }
@@ -603,21 +605,23 @@ void AircraftInstance::updateDebris(float seconds)
 void AircraftInstance::animate()
 {
     for (std::size_t i=0; i<surfaces_.size(); ++i)
-        entities_.get<Transform>(surfaces_[i]).rotation=structure_.controlRotation(i + 3, state().surfaces);
-    if (const auto* root = entities_.try_get<MeshRenderer>(entity_))
+        entities_.get<Transform>(surfaces_[i]).rotation=structure_.controlRotation(i + 1, state().surfaces);
+    const auto* root = entities_.try_get<MeshRenderer>(entity_);
+    if (!root) return;
+    const auto& aircraft = state();
+    const bool shown = !aircraft.obliterated && (root->visible ||
+        (!stockWings_.empty() && entities_.get<MeshRenderer>(stockWings_[0]).visible));
+    for (std::size_t i = 0; i < engineModels_.size(); ++i)
     {
-        const auto& aircraft = state();
-        if (engineModel_ != entt::null)
-            entities_.get<MeshRenderer>(engineModel_).visible = root->visible && aircraft.integrity.engine > 0;
-        for (std::size_t i = 0; i < wheels_.size(); ++i)
-        {
-            auto& wheel = entities_.get<Transform>(wheels_[i]);
-            wheel.position = aircraft.gearHubs[i] + glm::vec3{0, gearCompression_[i], 0};
-            entities_.get<MeshRenderer>(wheels_[i]).visible = root->visible && !(aircraft.failedGear & (1u << i));
-        }
-        const float steering = LandingGear::steeringAngle(aircraft.manualYaw, aircraft.telemetry.airspeed);
-        for (std::size_t i = 0; i < wheels_.size(); ++i)
-            entities_.get<Transform>(wheels_[i]).rotation = glm::angleAxis(
-                aircraft.steerableGear & (1u << i) ? -steering : 0.0f, glm::vec3{0, 1, 0});
+        const bool working = i < aircraft.aero.engines.size() && aircraft.aero.engines[i].health > 0;
+        entities_.get<MeshRenderer>(engineModels_[i]).visible = shown && working;
+    }
+    const float steering = LandingGear::steeringAngle(aircraft.manualYaw, aircraft.telemetry.airspeed);
+    for (std::size_t i = 0; i < wheels_.size(); ++i)
+    {
+        auto& wheel = entities_.get<Transform>(wheels_[i]);
+        wheel.position = aircraft.gearHubs[i] + glm::vec3{0, gearCompression_[i], 0};
+        wheel.rotation = glm::angleAxis(aircraft.steerableGear & (1u << i) ? -steering : 0.0f, glm::vec3{0, 1, 0});
+        entities_.get<MeshRenderer>(wheels_[i]).visible = shown && !(aircraft.failedGear & (1u << i));
     }
 }

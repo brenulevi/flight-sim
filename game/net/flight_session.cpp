@@ -288,8 +288,7 @@ namespace
             state.failedGear = snapshot.failedGear;
             state.integrity.engine = snapshot.engineIntegrity;
             state.integrity.airframe = snapshot.airframeIntegrity;
-            for (std::size_t i = 0; i < state.integrity.wings.size(); ++i)
-                state.integrity.wings[i].fraction = snapshot.wingIntegrity[i / AircraftIntegrity::sectionsPerWing];
+            state.integrity.wings = snapshot.wingIntegrity;
             const auto velocity = snapshot.body.linearVelocity;
             const float speed = glm::length(velocity);
             const auto track = speed > 0.01f ? velocity / speed :

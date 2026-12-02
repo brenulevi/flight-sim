@@ -109,7 +109,7 @@ namespace
     {
         flight.setupApproach(0.9f, 11.0f);
         flight.advance(60);
-        require(flight.aircraft.failedGear == LandingGear::allWheels && flight.aircraft.crashed &&
+        require(flight.aircraft.failedGear == LandingGear::stockWheels && flight.aircraft.crashed &&
                 flight.plane.structure().count() < flight.intactVoxels,
                 "A hard landing did not overload the gear and damage the airframe");
 

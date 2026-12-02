@@ -30,10 +30,10 @@ namespace LandingGear
         const auto heading = glm::normalize(glm::vec3{nose.x, 0, nose.z});
         const auto center = origin + rotation * body.centerOfMass;
         const float steering = steeringAngle(aircraft.manualYaw, std::hypot(body.linearVelocity.x, body.linearVelocity.z));
-        for (std::size_t i = 0; i < hubs.size(); ++i)
+        for (std::size_t i = 0; i < std::min<std::size_t>(aircraft.wheelCount, maxWheels); ++i)
         {
             const auto wheel = 1u << i;
-            if (aircraft.failedGear & wheel) continue;
+            if ((aircraft.failedGear & wheel) || !(aircraft.installedGear & wheel)) continue;
             const auto hub = origin + rotation * aircraft.gearHubs[i];
             constexpr float rayLength = tireRadius + probeStartAboveHub;
             const auto start = hub + up * probeStartAboveHub;

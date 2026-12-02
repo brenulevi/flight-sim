@@ -2,44 +2,77 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
+#include <vector>
+#include <glm/mat3x3.hpp>
 #include "physics/physics_world.h"
 #include "aircraft_layout.h"
 #include "landing_gear.h"
 
-struct WingSection
+// A spanwise strip of a lifting surface. Its lift acts at the quarter chord and uses the
+// local airflow at that point, so roll and pitch damping, dihedral and tail moments
+// all follow from where the surfaces are.
+struct AeroStrip
 {
-    float fraction = 1.0f;
-    glm::vec3 center{0};
-    float areaScale = 1.0f;
+    glm::vec3 center{0};      // Quarter-chord point, aircraft-local, control surfaces at neutral.
+    glm::vec3 normal{0, 1, 0};
+    glm::vec3 chord{0, 0, -1}; // Toward the leading edge.
+    float area = 0;            // m^2
+    float liftSlope = 4.4f;    // per radian, from the surface aspect ratio
+    float zeroLift = 0;        // Lift coefficient at zero angle of attack (camber).
+    float criticalAlpha = 0.27f;
+    float inducedDrag = 0.07f; // 1 / (pi e AR)
+    float downwash = 0;        // Share of the body angle of attack cancelled by the main wing's wake.
+    int control = -1;          // Control group that changes this strip's camber.
+    float flapEffect = 0;      // Effective angle of attack per radian of deflection.
+    std::uint8_t side = 2;     // 0 left, 1 right, 2 on the centerline.
+};
+
+// Command mixing of one control group. mix holds signed pitch, roll and yaw weights.
+struct ControlChannel
+{
+    glm::vec3 mix{0};
+    float maxDeflection = 0.45f;
+};
+
+struct EngineUnit
+{
+    glm::vec3 mount{0};
+    glm::vec3 direction{0, 0, -1};
+    EngineKind kind = EngineKind::propeller;
+    float rating = 1;  // Share of the stock engine's power or thrust.
+    float health = 1;
+};
+
+// Everything the flight model needs to know about an airframe, derived from its voxels.
+struct AeroModel
+{
+    std::vector<AeroStrip> strips;
+    std::vector<ControlChannel> controls;
+    std::vector<EngineUnit> engines;
+    glm::vec3 bodyDrag{0};     // Drag coefficient times projected area along body X, Y and Z.
+    glm::vec3 bodyCenter{0};
+    glm::mat3 inertia{1};      // Body axes, about the center of mass.
+    glm::vec3 centerOfMass{0};
+    float mass = 1;
+    // Whole-aircraft lift for the flight assist: CL = zeroLift + liftSlope * alpha over referenceArea.
+    float referenceArea = 0;
+    float intactReferenceArea = 0;
+    float span = 0;
+    float meanChord = 0;
+    float liftSlope = 0;
+    float zeroLift = 0;
+    float criticalAlpha = 0.27f;
+
+    static const AeroModel& stock();
 };
 
 struct AircraftIntegrity
 {
-    static constexpr int sectionsPerWing = 6;
-    std::array<WingSection, sectionsPerWing * 2> wings{};
-    glm::vec3 referenceWingCenter{0,-0.125f,-0.26f};
-    std::array<float, 2> ailerons{1,1};
-    float elevator = 1;
-    float rudder = 1;
+    std::array<float, 2> wings{1, 1}; // Surviving share of left and right lifting area.
     float engine = 1;
     float airframe = 1;
-
-    AircraftIntegrity()
-    {
-        for (int side=0; side<2; ++side) for (int i=0; i<sectionsPerWing; ++i)
-            wings[side*sectionsPerWing+i].center = {(side ? 1.0f : -1.0f)*(0.55f+(i+0.5f)*3.9f/sectionsPerWing),-0.125f,-0.26f};
-    }
-    float wingFraction(int side) const
-    {
-        float remaining = 0, total = 0;
-        for (int i = 0; i < sectionsPerWing; ++i)
-        {
-            const auto& strip = wings[side * sectionsPerWing + i];
-            remaining += strip.areaScale * strip.fraction;
-            total += strip.areaScale;
-        }
-        return total > 0 ? remaining / total : 0;
-    }
+    float wingFraction(int side) const { return wings[static_cast<std::size_t>(side)]; }
 };
 
 struct FlightTelemetry
@@ -52,12 +85,14 @@ struct FlightTelemetry
     bool stalled = false;
 };
 
-// Deflections in radians. Positive commands raise the nose or turn right.
+// Normalized pilot commands in [-1, 1]. Positive commands raise the nose, roll right or
+// yaw right. Each control group converts them to a deflection through its mix.
 struct ControlSurfaces
 {
     float elevator = 0.0f;
     float aileron = 0.0f;
     float rudder = 0.0f;
+    glm::vec3 axes() const { return {elevator, aileron, rudder}; }
 };
 
 struct Aircraft
@@ -65,12 +100,10 @@ struct Aircraft
     static constexpr float mass = 1050.0f;
     float currentMass = mass;
     AircraftIntegrity integrity;
-    glm::vec3 aerodynamicReferenceCenter{0};
+    AeroModel aero = AeroModel::stock();
     std::optional<glm::vec3> thrustMount;
-    glm::vec3 thrustDirection{0, 0, -1};
-    EngineKind engineKind = EngineKind::propeller;
-    std::array<float, 4> controlScale{1, 1, 1, 1};
-    std::array<glm::vec3, LandingGear::hubs.size()> gearHubs = LandingGear::hubs;
+    std::array<glm::vec3, LandingGear::maxWheels> gearHubs = LandingGear::stockHubs();
+    unsigned int wheelCount = LandingGear::hubs.size();
     unsigned int steerableGear = 1;
     unsigned int standardGear = LandingGear::stockStandardWheels;
 
@@ -87,7 +120,7 @@ struct Aircraft
     bool recovering = false;
     bool wheelBrake = false;
     bool grounded = false;
-    std::uint8_t installedGear = LandingGear::allWheels;
+    std::uint8_t installedGear = LandingGear::stockWheels;
     std::uint8_t failedGear = 0;
     bool crashed = false;
     bool obliterated = false;
@@ -101,7 +134,6 @@ struct Aircraft
 };
 
 struct PlayerAircraft {};
-
 
 struct FlightForces
 {
@@ -122,8 +154,26 @@ struct FlightForceSamples
 {
     glm::vec3 thrustPoint{0};
     glm::vec3 thrust{0};
-    std::array<WingLiftSample, AircraftIntegrity::sectionsPerWing * 2> wingLift{};
+    std::vector<WingLiftSample> engines;
+    std::vector<WingLiftSample> wingLift;
 };
+
+// Forces and moments in body axes; torque is about the center of mass.
+struct AeroLoads
+{
+    glm::vec3 force{0};
+    glm::vec3 torque{0};
+    glm::vec3 lift{0};
+};
+
+// Deflection of each control group, in radians, for normalized pitch/roll/yaw commands.
+void controlDeflections(const AeroModel& model, glm::vec3 commands, std::span<float> deflections);
+// Aerodynamic loads in body axes for a body-frame velocity and angular velocity.
+AeroLoads aerodynamicLoads(const AeroModel& model, glm::vec3 centerOfMass, glm::vec3 velocity,
+                           glm::vec3 angularVelocity, float density, std::span<const float> deflections,
+                           std::vector<WingLiftSample>* samples = nullptr);
+// Thrust of one engine at full throttle, in newtons, before throttle and health.
+float engineThrust(const EngineUnit& engine, float airspeed, float densityRatio);
 
 // The airplane's local axes point right (+X), up (+Y), and forward (-Z).
 FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircraft, float seconds,

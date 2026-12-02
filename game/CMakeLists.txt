@@ -6,6 +6,7 @@ add_library(mine-flight-game STATIC
     scenes/sandbox_scene.cpp
     flight/aircraft_instance.cpp
     flight/aircraft_blueprint.cpp
+    flight/aircraft_analysis.cpp
     flight/aircraft_autopilot.cpp
     flight/aircraft_structure.cpp
     flight/aircraft_crush.cpp
@@ -67,6 +68,8 @@ if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG)
     mine_flight_optimize_debug_sources(
         voxel/voxel_grid.cpp
         flight/aircraft_structure.cpp
+        flight/aircraft_analysis.cpp
+        flight/flight_model.cpp
         flight/aircraft_crush.cpp
         effects/aircraft_debris.cpp
         terrain/terrain.cpp)

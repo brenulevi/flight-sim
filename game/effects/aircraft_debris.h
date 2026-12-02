@@ -17,8 +17,8 @@ public:
     static constexpr std::size_t capacity = 65536;
     AircraftDebris();
     void emit(std::span<const AircraftVoxel> voxels, const BodyState& body,
-              const StaticImpact& impact, const std::array<glm::quat,7>& rotations,
-              const std::array<glm::vec3,7>& pivots = AirplaneMesh::partOrigins);
+              const StaticImpact& impact, std::span<const glm::quat> rotations,
+              std::span<const glm::vec3> pivots);
     void step(float seconds, const Terrain& terrain);
     void clear();
     std::shared_ptr<ParticleSystem> system() const { return system_; }

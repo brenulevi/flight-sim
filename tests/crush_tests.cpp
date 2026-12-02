@@ -40,6 +40,20 @@ namespace
         Transform pose;
     };
 
+    // Voxels by region: airframe, left wing, right wing, tail and other surfaces.
+    std::array<std::size_t,7> tally(const AircraftStructure& structure)
+    {
+        std::array<std::size_t,7> result{};
+        for (const auto& voxel : structure.voxels())
+        {
+            const auto p=voxel.center;
+            if (!voxelInfo(voxel.material).lifting && voxel.part==0) ++result[0];
+            else if (p.z<1.5f && std::abs(p.x)>0.6f) ++result[p.x<0 ? 1 : 2];
+            else ++result[3];
+        }
+        return result;
+    }
+
     // Mirrors FlightWorld: craters are carved from crush events and colliders rebuild asynchronously.
     Result simulate(const Transform& start, glm::vec3 velocity, glm::vec3 angular, float seconds)
     {
@@ -52,7 +66,7 @@ namespace
         AircraftCrush crush(terrain);
         crush.rebuild(structure);
         std::array<std::size_t,7> initial;
-        for (std::size_t i=0; i<7; ++i) initial[i]=structure.part(i).count();
+        initial=tally(structure);
         const auto e=entities.create();
         entities.emplace<Transform>(e,start);
         physics.attachCompound(e,structure.colliders(),structure.mass(),{.friction=0.65f,.restitution=0,.damping=0});
@@ -119,7 +133,8 @@ namespace
                 crush.rebuild(structure);
             }
         }
-        for (std::size_t i=0; i<7; ++i) result.lost[i]=initial[i]-structure.part(i).count();
+        const auto remaining=tally(structure);
+        for (std::size_t i=0; i<initial.size(); ++i) result.lost[i]=initial[i]-remaining[i];
         if (alive)
         {
             const auto body=physics.bodyState(e);

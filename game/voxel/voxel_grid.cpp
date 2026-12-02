@@ -229,6 +229,13 @@ VoxelMesh VoxelGrid::mesh(std::span<const glm::vec3> palette, glm::vec3 offset,
 
 std::vector<BoxCollider> VoxelGrid::boxes(float density, glm::vec3 offset) const
 {
+    std::array<float, 256> uniform;
+    uniform.fill(density);
+    return boxes(uniform, offset);
+}
+
+std::vector<BoxCollider> VoxelGrid::boxes(std::span<const float, 256> densities, glm::vec3 offset) const
+{
     auto remaining = *this;
     std::vector<BoxCollider> result;
     for (int z=0; z<size_.z; ++z) for (int y=0; y<size_.y; ++y) for (int x=0; x<size_.x; ++x)
@@ -251,10 +258,15 @@ std::vector<BoxCollider> VoxelGrid::boxes(float density, glm::vec3 offset) const
                 ++extent[axis];
             }
         }
+        float density=0;
         for (int k=0; k<extent.z; ++k) for (int j=0; j<extent.y; ++j) for (int i=0; i<extent.x; ++i)
-            remaining.set(start+glm::ivec3{i,j,k},0);
+        {
+            const auto p=start+glm::ivec3{i,j,k};
+            density+=densities[remaining.get(p)];
+            remaining.set(p,0);
+        }
         const auto half=glm::vec3{extent}*(cellSize_*0.5f);
-        result.push_back({origin_+glm::vec3{start}*cellSize_+half+offset,half,density});
+        result.push_back({origin_+glm::vec3{start}*cellSize_+half+offset,half,density/static_cast<float>(extent.x*extent.y*extent.z)});
     }
     return result;
 }

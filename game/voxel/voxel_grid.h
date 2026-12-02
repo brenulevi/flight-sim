@@ -40,6 +40,8 @@ public:
     VoxelMesh mesh(std::span<const glm::vec3> palette, glm::vec3 offset = {},
                    const std::function<bool(glm::vec3)>& solidOutside = {}) const;
     std::vector<BoxCollider> boxes(float density, glm::vec3 offset = {}) const;
+    // Each box takes the mean density (kg/m^3) of its voxels, indexed by material.
+    std::vector<BoxCollider> boxes(std::span<const float, 256> densities, glm::vec3 offset = {}) const;
 
 private:
     std::size_t index(glm::ivec3 cell) const;

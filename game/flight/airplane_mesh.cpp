@@ -207,13 +207,12 @@ Transform AirplaneMesh::engineTransform(glm::vec3 mount, glm::vec3 mountNormal)
     return {mount + mountNormal * (voxelSize * 0.5f), glm::quatLookAtRH(mountNormal, up)};
 }
 
-std::shared_ptr<const Mesh> AirplaneMesh::landingGear(std::size_t wheel, bool relocated)
+std::shared_ptr<const Mesh> AirplaneMesh::landingGear(float strut)
 {
     Geometry geometry;
-    const float mount = relocated ? 0.0f : -LandingGear::hubs[wheel].x * 0.76f;
-    const float strutHeight = relocated ? LandingGear::mountDrop : 0.84f;
+    const float strutHeight = std::max(0.0f, strut - 0.05f);
     geometry.panel({{{0.06f, 0.0f, -0.08f}, {-0.06f, 0.0f, -0.08f},
-                     {mount - 0.06f, strutHeight, -0.08f}, {mount + 0.06f, strutHeight, -0.08f}}},
+                     {-0.06f, strutHeight, -0.08f}, {0.06f, strutHeight, -0.08f}}},
                    {0, 0, 0.16f}, {0.44f, 0.46f, 0.48f});
     constexpr int sides = 12;
     constexpr glm::vec3 rubber{0.07f, 0.075f, 0.08f};
@@ -253,9 +252,29 @@ std::array<VoxelGrid, 7> AirplaneMesh::voxelParts()
     return result;
 }
 
+const std::array<glm::vec3, 256>& AirplaneMesh::voxelColors()
+{
+    static const auto colors = [] {
+        std::array<glm::vec3, 256> result{};
+        for (std::size_t i = 1; i < result.size(); ++i)
+        {
+            const auto paint = voxelColor(static_cast<std::uint8_t>(i));
+            result[i] = paintColors[std::clamp<std::size_t>(paint, 1, paintColorCount)];
+        }
+        return result;
+    }();
+    return colors;
+}
+
 std::shared_ptr<const Mesh> AirplaneMesh::uploadVoxels(const VoxelGrid& grid, glm::vec3 offset)
 {
-    const auto geometry = grid.mesh(palette, offset);
+    return uploadVoxels(grid, offset, voxelColors());
+}
+
+std::shared_ptr<const Mesh> AirplaneMesh::uploadVoxels(const VoxelGrid& grid, glm::vec3 offset,
+                                                       std::span<const glm::vec3> colors)
+{
+    const auto geometry = grid.mesh(colors, offset);
     const VertexBufferLayout layout(sizeof(ColoredVertex), {
         {0,3,GL_FLOAT,GL_FALSE,offsetof(ColoredVertex,position)},
         {1,3,GL_FLOAT,GL_FALSE,offsetof(ColoredVertex,normal)},
