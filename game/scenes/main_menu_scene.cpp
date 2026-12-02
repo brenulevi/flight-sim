@@ -97,7 +97,7 @@ void MainMenuScene::activate(Control control, SceneManager& scenes)
         return;
     }
 
-    auto mode = FlightWorldMode::offline;
+    auto mode = WorldMode::offline;
     auto port = flightDefaultPort;
     if (control != Control::offline)
     {
@@ -108,8 +108,8 @@ void MainMenuScene::activate(Control control, SceneManager& scenes)
             focus(Control::port);
             return;
         }
-        mode = page_ == Page::host ? FlightWorldMode::host : FlightWorldMode::client;
-        if (mode == FlightWorldMode::client)
+        mode = page_ == Page::host ? WorldMode::host : WorldMode::client;
+        if (mode == WorldMode::client)
         {
             try { UdpEndpoint::parse(settings_.address, port); }
             catch (const std::invalid_argument&)

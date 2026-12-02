@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "flight/aircraft_weapon.h"
 #include "flight/flight_world.h"
 #include "net/udp_socket.h"
 
@@ -29,7 +30,7 @@ namespace
     constexpr std::uint32_t localHostId = 1;
     constexpr auto maxAircraft = maxPilots + 1;
     constexpr std::uint32_t aiId = 0xffffffff;
-    constexpr std::uint32_t protocol = 0x4d463035; // MF05
+    constexpr std::uint32_t protocol = 0x4d463036; // MF06
     constexpr std::size_t headerBytes = 13; // protocol, message type and client token
     constexpr std::size_t terrainBatch = (maxPacketSize - headerBytes - 5) / 16;
     constexpr std::size_t terrainPacketsPerSnapshot = 4;
@@ -141,10 +142,12 @@ namespace
         bool stalled = false;
         bool crashed = false;
         bool obliterated = false;
+        bool grounded = false;
+        std::uint8_t failedGear = 0;
     };
 
     void writePilot(Packet& packet, std::uint32_t id, std::uint32_t generation,
-                    const FlightWorld& world, const AircraftInstance& pilot, const FlightWeapons* weapons)
+                    const FlightWorld& world, const AircraftInstance& pilot, const ProjectileWeapon* weapons)
     {
         const auto body = world.bodyState(pilot);
         const auto& state = pilot.state();
@@ -171,7 +174,8 @@ namespace
         packet.real(state.integrity.wingFraction(1));
         packet.real(state.integrity.engine);
         packet.real(state.integrity.airframe);
-        packet.byte((state.telemetry.stalled ? 1 : 0) | (state.crashed ? 2 : 0) | (state.obliterated ? 4 : 0));
+        packet.byte((state.telemetry.stalled ? 1 : 0) | (state.crashed ? 2 : 0) | (state.obliterated ? 4 : 0) |
+                    (state.grounded ? 8 : 0) | (state.failedGear << 4));
     }
 
     PilotSnapshot readPilot(Reader& packet)
@@ -181,7 +185,7 @@ namespace
         pilot.generation = packet.integer();
         pilot.damageRevision = packet.integer();
         const auto ammo = packet.integer();
-        if (ammo > static_cast<unsigned int>(WeaponDefinition{}.ammunition)) packet.valid = false;
+        if (ammo > static_cast<unsigned int>(aircraftWeapon.ammunition)) packet.valid = false;
         else pilot.ammunition = static_cast<int>(ammo);
         pilot.hitFeedback = packet.real();
         pilot.body.transform.position = packet.vector();
@@ -206,6 +210,8 @@ namespace
         pilot.stalled = (flags & 1) != 0;
         pilot.crashed = (flags & 2) != 0;
         pilot.obliterated = (flags & 4) != 0;
+        pilot.grounded = (flags & 8) != 0;
+        pilot.failedGear = (flags >> 4) & 7;
         return pilot;
     }
 
@@ -259,7 +265,7 @@ namespace
             else if (snapshot.ammunition < target.ammunition)
             {
                 effects.emitMuzzle(snapshot.body);
-                world.emitGunSound(snapshot.body, aircraft->entity());
+                world.emitGunSound(Ballistics::muzzlePosition(snapshot.body, effects.definition()), aircraft->entity());
             }
             target = snapshot;
             if (local) effects.setReplicaState(snapshot.ammunition, snapshot.hitFeedback, localReloadRemaining);
@@ -271,12 +277,15 @@ namespace
                 state.manualPitch = state.manualRoll = state.manualYaw = 0;
                 state.keyboardSteering = false;
                 state.pitchAimLocked = false;
+                state.wheelBrake = false;
                 state.throttle = snapshot.throttle;
             }
             state.surfaces = snapshot.surfaces;
             state.enginePower = snapshot.enginePower;
             state.crashed = snapshot.crashed;
             state.obliterated = snapshot.obliterated;
+            state.grounded = snapshot.grounded;
+            state.failedGear = snapshot.failedGear;
             state.integrity.engine = snapshot.engineIntegrity;
             state.integrity.airframe = snapshot.airframeIntegrity;
             for (std::size_t i = 0; i < state.integrity.wings.size(); ++i)
@@ -445,7 +454,7 @@ struct FlightHost::Impl
             damageAcks[i] = {packet.integer(), packet.integer(), packet.integer()};
         const float aimLength = glm::length(aim);
         if (!packet.finished() || aimLength < 0.95f || aimLength > 1.05f || std::abs(pitch) > 1 ||
-            std::abs(roll) > 1 || std::abs(yaw) > 1 || throttle < 0 || throttle > 1 || flags > 7) return;
+            std::abs(roll) > 1 || std::abs(yaw) > 1 || throttle < 0 || throttle > 1 || flags > 15) return;
 
         if (!newer(sequence, pilot.inputSequence)) return;
         pilot.inputSequence = sequence;
@@ -479,6 +488,7 @@ struct FlightHost::Impl
         state.manualYaw = yaw;
         state.throttle = throttle;
         state.keyboardSteering = (flags & 1) != 0;
+        state.wheelBrake = (flags & 8) != 0;
     }
 
     void sendDamage(const Peer& peer, std::uint32_t id, std::uint32_t generation, const AircraftInstance& aircraft)
@@ -537,7 +547,7 @@ struct FlightHost::Impl
         }
     }
 
-    void sendImpacts(const Peer& peer, std::span<const FlightImpactEffect> effects)
+    void sendImpacts(const Peer& peer, std::span<const WorldImpactEffect> effects)
     {
         if (effects.empty()) return;
         Packet packet{Message::impacts, peer.token};
@@ -571,7 +581,11 @@ void FlightHost::receive()
     const auto now = Clock::now();
     std::erase_if(impl_->peers, [&](const auto& entry) {
         const auto silence = now - entry.second.heard;
-        if (silence >= triggerTimeout) impl_->world.peerWeapons(entry.first).setTrigger(false);
+        if (silence >= triggerTimeout)
+        {
+            impl_->world.peerWeapons(entry.first).setTrigger(false);
+            entry.second.aircraft->state().wheelBrake = false;
+        }
         if (silence < connectionTimeout) return false;
         impl_->report(FlightFeedKind::disconnected, entry.first);
         impl_->world.removePeerAircraft(entry.first);
@@ -600,7 +614,7 @@ void FlightHost::broadcast(float seconds)
     const auto& ai = *impl_->world.aiAircraft();
     const auto edits = impl_->world.terrain().recordedEdits();
     std::vector<GunProjectile> tracers;
-    const auto collectTracers = [&](const FlightWeapons& weapons) {
+    const auto collectTracers = [&](const ProjectileWeapon& weapons) {
         for (const auto& round : weapons.projectiles())
             if (round.tracer) tracers.push_back(round);
     };
@@ -693,7 +707,7 @@ struct FlightClient::Impl
         const auto reloadRemaining = packet.real();
         const auto count = packet.byte();
         if (!packet.valid || id == 0 || count == 0 || count > maxAircraft ||
-            reloadRemaining < 0 || reloadRemaining > FlightWeapons::reloadSeconds ||
+            reloadRemaining < 0 || reloadRemaining > ProjectileWeapon::reloadSeconds ||
             (localId && (id != localId || !newer(sequence, snapshotSequence)))) return false;
 
         std::vector<PilotSnapshot> pilots;
@@ -840,14 +854,14 @@ struct FlightClient::Impl
         const auto count = packet.byte();
         if (count > FlightWorld::maxImpactEffects || !newer(sequence, impactSequence)) return;
 
-        std::array<FlightImpactEffect, FlightWorld::maxImpactEffects> effects;
+        std::array<WorldImpactEffect, FlightWorld::maxImpactEffects> effects;
         for (std::size_t i = 0; i < count; ++i)
         {
             auto& effect = effects[i];
-            effect.kind = static_cast<FlightImpactKind>(packet.byte());
+            effect.kind = static_cast<WorldImpactKind>(packet.byte());
             effect.impact = {packet.vector(), packet.vector(), packet.real(), packet.vector()};
             const auto normalLength = glm::length(effect.impact.normal);
-            if (effect.kind > FlightImpactKind::crash || normalLength < 0.99f || normalLength > 1.01f ||
+            if (effect.kind > WorldImpactKind::crash || normalLength < 0.99f || normalLength > 1.01f ||
                 effect.impact.closingSpeed < 0.0f) return;
         }
         if (!packet.finished()) return;
@@ -921,7 +935,8 @@ void FlightClient::sendControls(float seconds)
         packet.real(state.manualRoll);
         packet.real(state.manualYaw);
         packet.real(state.throttle);
-        packet.byte((state.keyboardSteering ? 1 : 0) | (impl_->reset ? 2 : 0) | (impl_->trigger ? 4 : 0));
+        packet.byte((state.keyboardSteering ? 1 : 0) | (impl_->reset ? 2 : 0) | (impl_->trigger ? 4 : 0) |
+                    (state.wheelBrake ? 8 : 0));
         packet.integer(impl_->reloadRequest);
         packet.integer(impl_->terrainApplied);
         packet.integer(impl_->feedSequence.value_or(0));

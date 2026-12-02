@@ -16,8 +16,9 @@
 class FlightScene final : public Scene
 {
 public:
-    explicit FlightScene(FlightWorldMode mode = FlightWorldMode::offline, std::string_view address = {},
-                         std::uint16_t port = flightDefaultPort);
+    explicit FlightScene(WorldMode mode = WorldMode::offline, std::string_view address = {},
+                         std::uint16_t port = flightDefaultPort, bool runwayStart = false,
+                         const AircraftBlueprint* blueprint = nullptr);
     void onEnter() override;
     void onExit() noexcept override;
     void update(const SceneUpdate& frame) override;

@@ -41,7 +41,8 @@ public:
     static constexpr int chunkSize = cellsPerChunk * cellSize;
     static constexpr float destructionVoxelSize = 0.5f;
 
-    explicit Terrain(std::uint32_t seed, bool recordEdits = false);
+    explicit Terrain(std::uint32_t seed, bool recordEdits = false, bool withAirfield = false);
+    bool hasAirfield() const { return withAirfield_; }
     // Accessed by networking on the same thread that edits terrain.
     std::span<const TerrainRemoval> recordedEdits() const { return recordedEdits_; }
     std::vector<ChunkCoord> applyRemovals(std::span<const TerrainRemoval> removals);
@@ -74,6 +75,7 @@ private:
 
     std::uint32_t seed_;
     bool recordEdits_;
+    bool withAirfield_;
     std::vector<TerrainRemoval> recordedEdits_;
     mutable std::shared_mutex mutex_;
     std::uint64_t editSerial_ = 0;

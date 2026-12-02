@@ -3,15 +3,20 @@
 #include <cmath>
 #include <glm/geometric.hpp>
 
-glm::vec3 Ballistics::muzzlePosition(const BodyState& body)
+glm::vec3 Ballistics::muzzlePosition(const BodyState& body, const WeaponDefinition& weapon)
 {
-    return body.transform.position + body.transform.rotation * muzzleOffset;
+    return body.transform.position + body.transform.rotation * weapon.muzzleOffset;
 }
 
-glm::vec3 Ballistics::muzzleVelocity(const BodyState& body)
+glm::vec3 Ballistics::muzzleVelocity(const BodyState& body, const WeaponDefinition& weapon)
 {
     return body.linearVelocity + glm::cross(body.angularVelocity,
-        body.transform.rotation * (muzzleOffset - body.centerOfMass));
+        body.transform.rotation * (weapon.muzzleOffset - body.centerOfMass));
+}
+
+glm::vec3 Ballistics::launchVelocity(const BodyState& body, const WeaponDefinition& weapon)
+{
+    return muzzleVelocity(body, weapon) + body.transform.rotation * (weapon.muzzleDirection * weapon.muzzleSpeed);
 }
 
 glm::vec3 Ballistics::position(glm::vec3 origin, glm::vec3 velocity, float seconds)

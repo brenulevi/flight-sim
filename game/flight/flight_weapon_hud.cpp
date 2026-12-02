@@ -33,7 +33,7 @@ namespace
     }
 }
 
-void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const FlightWeapons& weapons,
+void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const ProjectileWeapon& weapons,
     const BodyState& shooter, const Terrain& terrain, const std::optional<BodyState>& target) const
 {
     if (view.width <= 0 || view.height <= 0) return;
@@ -41,14 +41,13 @@ void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const Flig
     const glm::vec2 size{view.width/scale,view.height/scale};
     canvas.setSize(size);
     const auto& weapon = weapons.definition();
-    const auto origin = Ballistics::muzzlePosition(shooter);
-    const auto inherited = Ballistics::muzzleVelocity(shooter);
+    const auto origin = Ballistics::muzzlePosition(shooter, weapon);
+    const auto inherited = Ballistics::muzzleVelocity(shooter, weapon);
     const auto solution = target ? Ballistics::intercept(origin,inherited,target->transform.position,target->linearVelocity,weapon)
                                  : std::nullopt;
     if (weapons.hitFeedback() > 0)
     {
-        const auto nose = shooter.transform.rotation*glm::vec3{0,0,-1};
-        const auto velocity = inherited+nose*weapon.muzzleSpeed;
+        const auto velocity = Ballistics::launchVelocity(shooter, weapon);
         const float seconds = solution ? solution->seconds : 600.0f/std::max(glm::length(velocity),1.0f);
         auto shotPoint = Ballistics::position(origin,velocity,seconds);
         // Place hit feedback at the shot projection, clipped to the live terrain.

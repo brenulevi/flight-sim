@@ -6,7 +6,7 @@
 
 #include "scene/scene.h"
 
-enum class FlightWorldMode;
+enum class WorldMode;
 
 struct MainMenuSettings
 {
@@ -17,7 +17,7 @@ struct MainMenuSettings
 class MainMenuScene final : public Scene
 {
 public:
-    using SetFlight = std::function<void(FlightWorldMode, const std::string&, std::uint16_t)>;
+    using SetFlight = std::function<void(WorldMode, const std::string&, std::uint16_t)>;
 
     MainMenuScene(MainMenuSettings& settings, SetFlight setFlight);
     void update(const SceneUpdate& frame) override;

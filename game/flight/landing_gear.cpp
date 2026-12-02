@@ -1,0 +1,77 @@
+#include "landing_gear.h"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include "flight_model.h"
+#include "terrain/airfield.h"
+#include "terrain/terrain.h"
+
+namespace LandingGear
+{
+    float steeringAngle(float rudder, float speed)
+    {
+        return rudder * glm::radians(std::lerp(26.0f, 3.5f, glm::smoothstep(3.0f, 24.0f, speed)));
+    }
+
+    Forces calculate(const Terrain& terrain, const BodyState& body, Aircraft& aircraft)
+    {
+        Forces result;
+        aircraft.grounded = false;
+        const auto rotation = body.transform.rotation;
+        constexpr glm::vec3 up{0, 1, 0};
+        const auto origin = body.transform.position;
+        if (aircraft.crashed || (rotation * up).y < 0.45f) return result;
+
+        const auto nose = rotation * glm::vec3{0, 0, -1};
+        const auto heading = glm::normalize(glm::vec3{nose.x, 0, nose.z});
+        const auto center = origin + rotation * body.centerOfMass;
+        const float steering = steeringAngle(aircraft.manualYaw, std::hypot(body.linearVelocity.x, body.linearVelocity.z));
+        for (std::size_t i = 0; i < hubs.size(); ++i)
+        {
+            const auto wheel = 1u << i;
+            if (aircraft.failedGear & wheel) continue;
+            const auto hub = origin + rotation * aircraft.gearHubs[i];
+            constexpr float rayLength = tireRadius + 0.35f;
+            const auto start = hub + up * 0.35f;
+            const auto hit = terrain.trace(start, start - up * rayLength);
+            if (!hit) continue;
+
+            const float compression = rayLength * (1.0f - hit->fraction);
+            const auto point = start - up * (rayLength * hit->fraction);
+            const auto arm = point - center;
+            const auto velocity = body.linearVelocity + glm::cross(body.angularVelocity, arm);
+            // Yield before the airframe touches down so a hard impact still reaches the crush model.
+            if (compression > maxCompression || velocity.y < -5.0f)
+            {
+                aircraft.failedGear |= wheel;
+                continue;
+            }
+            const bool noseWheel = i == 0;
+            const float spring = noseWheel ? 34000.0f : 52000.0f;
+            const float damping = noseWheel ? 2900.0f : 4100.0f;
+            const float load = std::clamp(spring * compression - damping * velocity.y, 0.0f, spring * 0.36f);
+            result.compression[i] = compression;
+            if (load <= 0.0f) continue;
+            aircraft.grounded = true;
+
+            const auto forward = (aircraft.steerableGear & wheel) ? glm::angleAxis(-steering, up) * heading : heading;
+            const auto right = glm::cross(forward, up);
+            const float speed = glm::dot(velocity, forward);
+            const float lateralSpeed = glm::dot(velocity, right);
+            const float rolling = load * (!noseWheel && aircraft.wheelBrake ? 0.70f : 0.025f);
+            const float grip = load * (terrain.hasAirfield() && Airfield::paved(point.x, point.z) ? 0.82f : 0.58f);
+            const float drag = std::clamp(speed * 6500.0f, -rolling, rolling);
+            auto tireForce = -forward * drag - right * (lateralSpeed * 5300.0f);
+            const float demand = glm::length(tireForce);
+            if (demand > grip) tireForce *= grip / demand;
+            const auto force = up * load + tireForce;
+            result.force += force;
+            result.torque += glm::cross(arm, force);
+        }
+        return result;
+    }
+}

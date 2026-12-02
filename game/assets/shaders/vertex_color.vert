@@ -14,6 +14,7 @@ out vec3 worldPosition;
 out vec3 surfaceColor;
 out vec4 lightPosition;
 out float sunFacing;
+flat out float upFacing;
 
 void main()
 {
@@ -21,6 +22,8 @@ void main()
     worldPosition = transformed.xyz;
     surfaceColor = color;
     lightPosition = directionalViewProjection * transformed;
-    sunFacing = max(dot(normalize(transpose(inverse(mat3(model))) * normal), -directionalLight.direction), 0.0);
+    vec3 worldNormal = normalize(transpose(inverse(mat3(model))) * normal);
+    sunFacing = max(dot(worldNormal, -directionalLight.direction), 0.0);
+    upFacing = worldNormal.y;
     gl_Position = viewProjection * transformed;
 }

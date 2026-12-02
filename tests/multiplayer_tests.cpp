@@ -15,6 +15,7 @@
 #include "scene/scene_manager.h"
 #include "scenes/flight_scene.h"
 #include "ui/ui_canvas.h"
+#include "terrain/airfield.h"
 
 namespace
 {
@@ -43,7 +44,7 @@ namespace
 
     entt::entity findAiReplica(entt::registry& entities)
     {
-        for (const auto pilot : entities.view<Aircraft, ReplicatedFlightPose>())
+        for (const auto pilot : entities.view<Aircraft, ReplicatedVehiclePose>())
             if (!entities.all_of<PlayerAircraft>(pilot)) return pilot;
         return entt::null;
     }
@@ -92,9 +93,9 @@ namespace
     void testFeedHud(Window& window)
     {
         entt::registry entities;
-        FlightWorld world(entities, FlightWorldMode::dedicated);
+        FlightWorld world(entities, WorldMode::dedicated);
         FlightHost host(world, 0, false);
-        FlightScene scene(FlightWorldMode::client, "localhost", host.port());
+        FlightScene scene(WorldMode::client, "localhost", host.port());
         SceneManager scenes;
         const auto update = [&] {
             host.receive();
@@ -123,19 +124,19 @@ namespace
         require(!feedVisible(), "Connection notice did not expire");
     }
 
-    void testSession(FlightWorldMode mode)
+    void testSession(WorldMode mode)
     {
         entt::registry authorityEntities;
         FlightWorld authority(authorityEntities, mode);
         std::vector<FlightFeedEvent> hostFeed;
-        FlightHost host(authority, 0, mode == FlightWorldMode::host,
+        FlightHost host(authority, 0, mode == WorldMode::host,
                         [&](FlightFeedEvent event) { hostFeed.push_back(event); });
 
         entt::registry clientEntities;
-        FlightWorld clientWorld(clientEntities, FlightWorldMode::client);
-        std::vector<FlightSoundEvent> sounds;
-        clientWorld.setSoundSink([&](const FlightSoundEvent& event) { sounds.push_back(event); });
-        const auto heard = [&](FlightSound kind, entt::entity source = entt::null) {
+        FlightWorld clientWorld(clientEntities, WorldMode::client);
+        std::vector<WorldSoundEvent> sounds;
+        clientWorld.setSoundSink([&](const WorldSoundEvent& event) { sounds.push_back(event); });
+        const auto heard = [&](WorldSound kind, entt::entity source = entt::null) {
             return std::ranges::any_of(sounds, [&](const auto& event) { return event.kind == kind && event.source == source; });
         };
         LossyLoopback relay(host.port());
@@ -163,7 +164,7 @@ namespace
 
         entt::entity shooter = entt::null;
         for (const auto pilot : authorityEntities.view<PlayerAircraft>())
-            if (mode == FlightWorldMode::dedicated || pilot != authority.aircraft().entity()) shooter = pilot;
+            if (mode == WorldMode::dedicated || pilot != authority.aircraft().entity()) shooter = pilot;
         require(shooter != entt::null, "Server did not spawn the client's aircraft");
         require(sounds.empty(), "Joining generated historical sound events");
 
@@ -186,6 +187,17 @@ namespace
         advance(update, [&] { return authorityEntities.get<Aircraft>(shooter).manualYaw == 0.0f; },
                 "Client rudder release did not reach the authority");
 
+        const glm::vec3 runway{Airfield::centerX, Airfield::elevation + LandingGear::parkedHeight, Airfield::startZ};
+        authority.physics().resetBody(shooter, {runway}, {0, 0, -15}, glm::vec3{0});
+        plane.state().throttle = 0.0f;
+        plane.state().wheelBrake = true;
+        advance(update, [&] {
+            return authorityEntities.get<Aircraft>(shooter).wheelBrake && plane.state().grounded;
+        }, "Client brakes or authoritative ground contact did not replicate");
+        plane.state().wheelBrake = false;
+        advance(update, [&] { return !authorityEntities.get<Aircraft>(shooter).wheelBrake; },
+                "Client brake release did not reach the authority");
+
         const auto intactVoxels = ai.structure().count();
         const auto intactMesh = clientEntities.get<MeshRenderer>(aiReplica).mesh;
         const auto aim = glm::vec3{0, 0, -1};
@@ -199,7 +211,7 @@ namespace
                 clientEntities.get<MeshRenderer>(aiReplica).mesh != intactMesh;
         }, "Client gun did not damage the AI or update its replica");
 
-        require(heard(FlightSound::gun, plane.entity()) && heard(FlightSound::metal),
+        require(heard(WorldSound::gun, plane.entity()) && heard(WorldSound::metal),
                 "Client did not receive shot and metal-hit sound cues");
 
         const auto mask = ai.damageMask();
@@ -219,7 +231,7 @@ namespace
         require(Terrain{42617u}.solidAt(bulletCut), "Terrain test sampled an originally empty cell");
         advance(update, [&] { return !clientWorld.terrain().solidAt(bulletCut); }, "Bullet terrain damage did not replicate");
 
-        require(heard(FlightSound::dirt), "Client did not receive the dirt-hit sound cue");
+        require(heard(WorldSound::dirt), "Client did not receive the dirt-hit sound cue");
         client.requestReload();
         advance(update, [&] {
             return clientWorld.weapons().reloadProgress().has_value();
@@ -249,7 +261,7 @@ namespace
             return crater && !clientWorld.terrain().solidAt(*crater) && plane.structure().count() < intactVoxels;
         }, "Crash crater or player aircraft damage did not replicate");
 
-        require(heard(FlightSound::crash), "Client did not receive the crash sound cue");
+        require(heard(WorldSound::crash), "Client did not receive the crash sound cue");
         require(relay.droppedBoth(), "Packet-loss test did not drop the expected damage and terrain packets");
         advance(update, [&] { return countFeed(clientFeed, FlightFeedKind::destroyed, true) == 1; },
                 "Client did not receive its destruction notice");
@@ -258,7 +270,7 @@ namespace
         const std::vector<TerrainRemoval> history(recorded.begin(), recorded.end());
         const auto expectedAiMesh = AirplaneMesh::uploadVoxels(ai.structure().part(0));
         entt::registry lateEntities;
-        FlightWorld lateWorld(lateEntities, FlightWorldMode::client);
+        FlightWorld lateWorld(lateEntities, WorldMode::client);
         std::vector<FlightFeedEvent> lateFeed;
         std::optional<FlightClient> late;
         late.emplace(lateWorld, "localhost", host.port(), [&](FlightFeedEvent event) { lateFeed.push_back(event); });
@@ -307,8 +319,8 @@ int main()
         Window window(640,480,"MineFlight multiplayer tests");
         Renderer renderer;
         testFeedHud(window);
-        testSession(FlightWorldMode::dedicated);
-        testSession(FlightWorldMode::host);
+        testSession(WorldMode::dedicated);
+        testSession(WorldMode::host);
         std::cout << "Both multiplayer modes replicated AI, gun damage, craters, resets, and feed notices\n";
         return EXIT_SUCCESS;
     }

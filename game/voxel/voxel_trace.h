@@ -11,6 +11,7 @@ struct VoxelHit
 {
     float fraction = 0;
     glm::vec3 normal{0,1,0};
+    glm::ivec3 cell{0};
 };
 
 // Visit every cell crossed by a segment, including thin faces at high speed.
@@ -32,7 +33,11 @@ std::optional<VoxelHit> traceVoxelCells(glm::vec3 start, glm::vec3 end, float si
     VoxelHit hit;
     while (true)
     {
-        if (solid(cell)) return hit;
+        if (solid(cell))
+        {
+            hit.cell = cell;
+            return hit;
+        }
         const int axis = next.x <= next.y && next.x <= next.z ? 0 : (next.y <= next.z ? 1 : 2);
         if (next[axis] > 1) return std::nullopt;
         hit.fraction = std::max(0.0f, next[axis]);

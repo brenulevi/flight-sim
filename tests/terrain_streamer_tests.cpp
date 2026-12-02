@@ -13,7 +13,7 @@
 #include "platform/window.h"
 #include "rendering/renderer.h"
 #include "scene/environment.h"
-#include "flight/flight_assets.h"
+#include "world/world_assets.h"
 #include "terrain/terrain_streamer.h"
 
 namespace
@@ -85,7 +85,7 @@ namespace
                   << " triangles vs " << baseline << " minimum at full detail; filled in "
                   << std::chrono::duration<double>(Clock::now()-started).count() << " s\n";
 
-        const auto material = createFlightMaterial();
+        const auto material = createVertexColorMaterial();
         SceneEnvironment environment;
         environment.ambientLight = glm::vec3{0.48f};
         environment.sky.color = {0.62f,0.76f,0.87f};

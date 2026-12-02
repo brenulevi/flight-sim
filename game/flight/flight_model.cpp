@@ -52,8 +52,9 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
 {
     if (aircraft.obliterated) return {};
     const auto rotation = body.transform.rotation;
-    const auto aim = aircraft.steeringDirection(rotation);
     const auto forward = rotation * localForward;
+    const auto aim = aircraft.grounded ? unitOr({forward.x, 0, forward.z}, localForward) :
+                                        aircraft.steeringDirection(rotation);
     const auto right = rotation * glm::vec3{1, 0, 0};
     const auto up = rotation * worldUp;
     const auto localVelocity = glm::conjugate(rotation) * body.linearVelocity;
@@ -63,12 +64,20 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float airspeed = glm::length(body.linearVelocity);
     const float enginePower = std::clamp(aircraft.enginePower, 0.0f, 1.0f) * aircraft.integrity.engine;
     const float mass = std::max(aircraft.currentMass, 0.1f);
-    const float wingFraction = 0.5f * (aircraft.integrity.wingFraction(0) + aircraft.integrity.wingFraction(1));
+    float survivingAreaScale = 0.0f;
+    float intactAreaScale = 0.0f;
+    for (const auto& section : aircraft.integrity.wings)
+    {
+        survivingAreaScale += section.areaScale * section.fraction;
+        intactAreaScale += section.areaScale;
+    }
+    const float wingFraction = intactAreaScale > 0 ? survivingAreaScale / intactAreaScale : 0;
+    const float liftAreaScale = survivingAreaScale / aircraft.integrity.wings.size();
     const float propulsiveThrust = std::min(maxStaticThrust, maxPropulsivePower / std::max(airspeed, 1.0f));
     FlightForces result;
     result.recovering = aircraft.recovering;
-    result.force = forward * (enginePower * densityRatio * propulsiveThrust);
-    result.torque = glm::cross(rotation * (aircraft.aerodynamicReferenceCenter-body.centerOfMass), result.force);
+    result.force = rotation * aircraft.thrustDirection * (enginePower * densityRatio * propulsiveThrust);
+    result.torque = glm::cross(rotation * (aircraft.thrustMount.value_or(aircraft.aerodynamicReferenceCenter) - body.centerOfMass), result.force);
     result.telemetry.airspeed = airspeed;
     result.telemetry.verticalSpeed = body.linearVelocity.y;
     result.telemetry.track = forward;
@@ -110,7 +119,7 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
                                    0.90f * std::sin(2.0f * sectionAlpha), separated);
         const float cd = 0.031f - bodyDrag + 0.055f*cl*cl + 0.16f*sectionBeta*sectionBeta +
                          separated*(0.11f+0.90f*std::pow(std::sin(sectionAlpha),2));
-        const float area = wingArea / aircraft.integrity.wings.size() * section.fraction;
+        const float area = wingArea / aircraft.integrity.wings.size() * section.areaScale * section.fraction;
         const float qArea = 0.5f * 1.225f * densityRatio * speed * speed * area;
         const auto force = qArea * (unitOr(glm::cross(right,flow),up) * (cl * std::cos(sectionBeta)) - flow * cd);
         result.force += force;
@@ -119,13 +128,13 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     // The original pitch coefficients include intact-airframe trim. Keep that reference,
     // while allowing lost area and a shifted COM to change the actual moment balance.
     const auto referenceForce = pressureArea * (liftDirection * (liftCoefficient * std::cos(beta)) - airflow * (dragCoefficient-bodyDrag));
-    sectionTorque -= glm::cross(rotation * (aircraft.integrity.referenceWingCenter - aircraft.aerodynamicReferenceCenter), referenceForce * wingFraction);
+    sectionTorque -= glm::cross(rotation * (aircraft.integrity.referenceWingCenter - aircraft.aerodynamicReferenceCenter), referenceForce * liftAreaScale);
     const float tornDrag = (1.0f-wingFraction) * wingFraction * 0.18f;
     result.force -= airflow * (pressureArea * (bodyDrag*aircraft.integrity.airframe+tornDrag)) +
                     sideDirection * (pressureArea * 0.48f * beta * aircraft.integrity.airframe);
     result.telemetry.angleOfAttack = alpha;
     result.telemetry.loadFactor = glm::dot(result.force, up) / (mass * gravity);
-    result.telemetry.stalled = std::abs(alpha) > criticalAlpha;
+    result.telemetry.stalled = !aircraft.grounded && std::abs(alpha) > criticalAlpha;
 
     const float pathAngle = std::asin(std::clamp(airflow.y, -1.0f, 1.0f));
     const float desiredPath = std::asin(std::clamp(aim.y, -1.0f, 1.0f));
@@ -140,7 +149,13 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float alignment = std::clamp(glm::dot(aim, airflow), -1.0f, 1.0f);
     const auto tangent = aim - airflow * alignment;
     const float errorAngle = std::atan2(glm::length(tangent), alignment);
-    const auto steer = unitOr(tangent, trackRight) * (airspeed * 1.05f * std::min(errorAngle, glm::radians(50.0f)));
+    const bool cursorSteering = !aircraft.keyboardSteering && !aircraft.autopilotSteering && !result.telemetry.stalled;
+    constexpr float basePathGain = 1.05f;
+    // Give small cursor corrections more authority and blend back to the base gain for large maneuvers.
+    const float pathGain = cursorSteering && !aircraft.recovering
+        ? std::lerp(1.45f, basePathGain, glm::smoothstep(glm::radians(5.0f), glm::radians(25.0f), errorAngle))
+        : basePathGain;
+    const auto steer = unitOr(tangent, trackRight) * (airspeed * pathGain * std::min(errorAngle, glm::radians(50.0f)));
     const auto liftDemand = steer + gravity * (worldUp - airflow * airflow.y);
     const float pathAcceleration = glm::dot(liftDemand, trackUp);
     const float lateralAcceleration = glm::dot(liftDemand, trackRight);
@@ -149,7 +164,7 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
 
     // Reserve vertical lift before banking. Predict some of the commanded bank so the elevator
     // starts compensating before the wings reach the requested angle.
-    const float liftBudget = pressureArea * wingFraction * (liftAtZeroAlpha + liftSlope * criticalAlpha * 0.83f) * std::cos(beta);
+    const float liftBudget = pressureArea * liftAreaScale * (liftAtZeroAlpha + liftSlope * criticalAlpha * 0.83f) * std::cos(beta);
     const float bankLimit = std::acos(std::clamp(mass * std::max(0.0f, pathAcceleration) /
                                                 std::max(liftBudget, 1.0f), 0.0f, 1.0f));
     const float bankWithReserve = std::min(glm::radians(64.0f), bankLimit);
@@ -163,8 +178,13 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float descentSupport = 0.5f * gravity * std::cos(pathAngle);
     const float verticalLiftDemand = std::lerp(pathAcceleration, std::max(pathAcceleration, descentSupport), turnWeight);
     const float desiredLift = mass * verticalLiftDemand / predictedLiftUp;
-    float targetAlpha = std::clamp((desiredLift / std::max(pressureArea * wingFraction * std::cos(beta), 1.0f) - liftAtZeroAlpha) /
+    float targetAlpha = std::clamp((desiredLift / std::max(pressureArea * liftAreaScale * std::cos(beta), 1.0f) - liftAtZeroAlpha) /
                                    liftSlope, -glm::radians(13.0f), glm::radians(25.0f));
+    if (aircraft.grounded)
+    {
+        desiredBank = 0.0f;
+        targetAlpha = 0.0f;
+    }
 
     // After an unload command, keep the wing attached while speed returns. Otherwise a steep
     // sink rate would immediately make the flight-path controller command another pull-up.
@@ -206,19 +226,26 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float coordinatedRate = gravity * std::tan(std::clamp(bank, -1.12f, 1.12f)) / std::max(airspeed, 15.0f);
     const auto localAim = glm::conjugate(rotation) * aim;
     const float noseYawError = std::atan2(localAim.x, -localAim.z);
-    const float aimRudder = 0.052f * std::clamp(noseYawError, -0.7f, 0.7f) * (1.0f - separation);
+    const float aimRudder = aircraft.grounded ? 0.0f :
+        0.052f * std::clamp(noseYawError, -0.7f, 0.7f) * (1.0f - separation);
+    const float bankGain = cursorSteering && !result.recovering ? 0.35f : 0.25f;
     const ControlSurfaces assist{
         (std::clamp(1.10f * (targetAlpha - alpha), -0.205f, 0.205f) + recoveryPitch / std::max(elevatorAuthority, 0.35f)) /
             elevatorGain,
-        std::clamp(0.25f * rollError, -0.14f, 0.14f) / aileronGain,
+        std::clamp(bankGain * rollError, -0.14f, 0.14f) / aileronGain,
         (0.17f * beta + 0.055f * coordinatedRate + aimRudder) / rudderGain,
     };
     result.surfaces = aircraft.crashed ? ControlSurfaces{} : moveSurfaces(aircraft, assist, seconds);
-    const float ailerons = 0.5f * (aircraft.integrity.ailerons[0] + aircraft.integrity.ailerons[1]);
-    const float pitch = aircraft.integrity.elevator * (elevatorAuthority * elevatorGain * result.surfaces.elevator - 0.38f * dampingRates.x) -
+    const float ailerons = 0.5f * (aircraft.integrity.ailerons[0] * aircraft.controlScale[0] +
+                                    aircraft.integrity.ailerons[1] * aircraft.controlScale[1]);
+    const float pitch = aircraft.integrity.elevator *
+                        (aircraft.controlScale[2] * elevatorAuthority * elevatorGain * result.surfaces.elevator -
+                         std::abs(aircraft.controlScale[2]) * 0.38f * dampingRates.x) -
                         0.035f * separation * stallSign * wingFraction;
     const float roll = authority * aileronGain * result.surfaces.aileron * ailerons + 0.11f * dampingRates.z * wingFraction;
-    const float yaw = aircraft.integrity.rudder * (authority * rudderGain * result.surfaces.rudder + 0.080f * dampingRates.y);
+    const float yaw = aircraft.integrity.rudder *
+                      (aircraft.controlScale[3] * authority * rudderGain * result.surfaces.rudder +
+                       std::abs(aircraft.controlScale[3]) * 0.080f * dampingRates.y);
     result.torque += sectionTorque + rotation * (pressureArea * glm::vec3{meanChord * pitch, -wingSpan * yaw, -wingSpan * roll});
     return result;
 }

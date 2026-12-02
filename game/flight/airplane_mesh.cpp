@@ -1,4 +1,5 @@
 #include "airplane_mesh.h"
+#include "landing_gear.h"
 
 #include <algorithm>
 #include <array>
@@ -173,6 +174,37 @@ AirplaneMesh::AirplaneMesh()
 std::shared_ptr<const Mesh> AirplaneMesh::airframe() const { return airframe_; }
 std::shared_ptr<const Mesh> AirplaneMesh::wing(std::size_t index) const { return wings_.at(index); }
 std::shared_ptr<const Mesh> AirplaneMesh::surface(std::size_t index) const { return surfaces_.at(index); }
+
+std::shared_ptr<const Mesh> AirplaneMesh::landingGear(std::size_t wheel, bool relocated)
+{
+    Geometry geometry;
+    const float mount = relocated ? 0.0f : -LandingGear::hubs[wheel].x * 0.76f;
+    const float strutHeight = relocated ? 0.95f : 0.84f;
+    geometry.panel({{{0.06f, 0.0f, -0.08f}, {-0.06f, 0.0f, -0.08f},
+                     {mount - 0.06f, strutHeight, -0.08f}, {mount + 0.06f, strutHeight, -0.08f}}},
+                   {0, 0, 0.16f}, {0.44f, 0.46f, 0.48f});
+    constexpr int sides = 12;
+    constexpr glm::vec3 rubber{0.07f, 0.075f, 0.08f};
+    constexpr glm::vec3 metal{0.48f, 0.50f, 0.51f};
+    constexpr float radius = LandingGear::tireRadius;
+    const auto point = [](float side, float r, int i) {
+        const float angle = glm::two_pi<float>() * i / sides;
+        return glm::vec3{side, r * std::cos(angle), r * std::sin(angle)};
+    };
+    for (int i = 0; i < sides; ++i)
+    {
+        const auto left = point(-0.11f, radius, i);
+        const auto nextLeft = point(-0.11f, radius, i + 1);
+        const auto right = point(0.11f, radius, i);
+        const auto nextRight = point(0.11f, radius, i + 1);
+        geometry.face(std::array{left, nextLeft, nextRight, right}, rubber);
+        geometry.face(std::array{glm::vec3{-0.11f, 0, 0}, nextLeft, left}, rubber);
+        geometry.face(std::array{glm::vec3{0.11f, 0, 0}, right, nextRight}, rubber);
+        geometry.face(std::array{glm::vec3{-0.112f, 0, 0}, point(-0.112f, 0.13f, i + 1), point(-0.112f, 0.13f, i)}, metal);
+        geometry.face(std::array{glm::vec3{0.112f, 0, 0}, point(0.112f, 0.13f, i), point(0.112f, 0.13f, i + 1)}, metal);
+    }
+    return upload(geometry);
+}
 
 std::array<VoxelGrid, 7> AirplaneMesh::voxelParts()
 {

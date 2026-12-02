@@ -2,20 +2,23 @@ add_library(mine-flight-game STATIC
     scenes/flight_pause_menu.cpp
     scenes/flight_scene.cpp
     scenes/main_menu_scene.cpp
+    scenes/aircraft_editor_scene.cpp
     scenes/sandbox_scene.cpp
     flight/aircraft_instance.cpp
+    flight/aircraft_blueprint.cpp
     flight/aircraft_autopilot.cpp
     flight/aircraft_structure.cpp
     flight/aircraft_crush.cpp
+    flight/landing_gear.cpp
     voxel/voxel_grid.cpp
-    flight/aircraft_crash.cpp
-    flight/flight_assets.cpp
+    world/world.cpp
+    world/world_assets.cpp
     flight/flight_audio.cpp
     flight/flight_camera.cpp
     flight/flight_controls.cpp
     flight/flight_world.cpp
-    flight/ballistics.cpp
-    flight/flight_weapons.cpp
+    weapons/ballistics.cpp
+    weapons/projectile_weapon.cpp
     flight/flight_weapon_hud.cpp
     flight/airplane_mesh.cpp
     flight/flight_hud.cpp

@@ -1,4 +1,4 @@
-#include "flight_assets.h"
+#include "world_assets.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,6 +9,7 @@
 #include "rendering/mesh.h"
 #include "rendering/shader.h"
 #include "rendering/vertex_buffer_layout.h"
+#include "terrain/airfield.h"
 
 std::shared_ptr<const Mesh> createPhysicsCube(float cubeHalfSize)
 {
@@ -39,9 +40,21 @@ std::shared_ptr<const Mesh> createPhysicsCube(float cubeHalfSize)
     return std::make_shared<Mesh>(std::as_bytes(std::span(vertices)), indices, layout);
 }
 
-std::shared_ptr<Material> createFlightMaterial()
+std::shared_ptr<Material> createVertexColorMaterial()
 {
     auto shader = std::make_shared<Shader>(Shader::fromFiles(MINE_FLIGHT_SHADER_DIR "/vertex_color.vert",
                                                           MINE_FLIGHT_SHADER_DIR "/vertex_color.frag"));
     return std::make_shared<Material>(std::move(shader));
+}
+
+std::shared_ptr<Material> createTerrainMaterial(bool withAirfield)
+{
+    auto material = createVertexColorMaterial();
+    if (!withAirfield) return material;
+    auto& shader = material->shader();
+    shader.use();
+    shader.setVec3("runwayBounds", {Airfield::centerX, Airfield::northEnd, Airfield::southEnd});
+    shader.setFloat("runwayHalfWidth", Airfield::halfWidth);
+    shader.setFloat("runwayElevation", Airfield::elevation);
+    return material;
 }

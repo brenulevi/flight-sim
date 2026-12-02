@@ -4,11 +4,13 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "flight/aircraft_weapon.h"
 #include "flight/flight_weapon_hud.h"
 #include "rendering/perspective_camera.h"
 #include "terrain/terrain.h"
 #include "ui/ui_canvas.h"
 #include "voxel/voxel_grid.h"
+#include "world/world.h"
 
 namespace
 {
@@ -17,7 +19,7 @@ namespace
 
     void dropAndLead()
     {
-        const WeaponDefinition weapon;
+        const auto& weapon = aircraftWeapon;
         near(Ballistics::position({0,1000,0},{0,0,-760},2),{0,980.38f,-1520},0.001f,"Projectile gravity is incorrect");
         const glm::vec3 origin{20,1200,10}, inherited{35,-2,-70}, target{0,1250,-1300}, targetVelocity{80,4,-55};
         const auto solution = Ballistics::intercept(origin,inherited,target,targetVelocity,weapon);
@@ -33,7 +35,7 @@ namespace
         require(!Ballistics::intercept({0,0,0},{0,0,0},{0,0,-1000},{0,0,-weapon.muzzleSpeed-100},weapon),
                 "Faster receding target retained a solution");
         BodyState body{{{0,1000,0}},{30,0,-60},{0,2,0},{0,0,0}};
-        near(Ballistics::muzzleVelocity(body),body.linearVelocity+glm::cross(body.angularVelocity,Ballistics::muzzleOffset),
+        near(Ballistics::muzzleVelocity(body, weapon),body.linearVelocity+glm::cross(body.angularVelocity,weapon.muzzleOffset),
              0.0001f,"Muzzle omitted the aircraft's angular velocity");
     }
 
@@ -70,8 +72,12 @@ namespace
 
     void gunSimulation()
     {
-        FlightWeapons gun(WeaponDefinition{.muzzleSpeed = 760, .projectileMass = 0.010f,
-                                          .roundsPerSecond = 15, .ammunition = 600});
+        auto definition = aircraftWeapon;
+        definition.muzzleSpeed = 760;
+        definition.projectileMass = 0.010f;
+        definition.roundsPerSecond = 15;
+        definition.ammunition = 600;
+        ProjectileWeapon gun(definition);
         BodyState body{{{0,1000,0}},{10,0,-60},{0,0,0}};
         const auto own = static_cast<entt::entity>(1);
         const auto empty = [](glm::vec3,glm::vec3,entt::entity) -> std::optional<ProjectileHit> { return std::nullopt; };
@@ -84,7 +90,7 @@ namespace
         for (int i=0; i<120; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
         require(gun.ammunition()==585 && gun.projectiles().size()==15,"Gun cadence is not 900 RPM");
         const auto& first = gun.projectiles().front();
-        near(first.position,Ballistics::position(Ballistics::muzzlePosition(body),{10,0,-820},1),0.015f,
+        near(first.position,Ballistics::position(Ballistics::muzzlePosition(body, gun.definition()),{10,0,-820},1),0.015f,
              "Projectile does not inherit aircraft velocity or integrate gravity correctly");
         gun.setTrigger(false);
         for (int i=0; i<500; ++i) gun.step(PhysicsWorld::fixedStep,body,own,true,empty,noImpact);
@@ -123,7 +129,9 @@ namespace
 
     void gunReload()
     {
-        FlightWeapons gun(WeaponDefinition{.ammunition = 4});
+        auto definition = aircraftWeapon;
+        definition.ammunition = 4;
+        ProjectileWeapon gun(definition);
         const BodyState shooter{{{0,1000,0}},{0,0,0},{0,0,0}};
         const auto step = [&](float seconds, bool enabled = true) {
             gun.step(seconds, shooter, entt::null, enabled,
@@ -136,12 +144,12 @@ namespace
         step(PhysicsWorld::fixedStep);
         gun.requestReload();
         require(gun.reloadProgress() == 0.0f && gun.ammunition() == 3, "Reload did not start with the existing ammunition");
-        step(FlightWeapons::reloadSeconds / 2);
+        step(ProjectileWeapon::reloadSeconds / 2);
         require(gun.reloadProgress() == 0.5f && gun.ammunition() == 3 &&
                 gun.projectiles().size() == 1 && gun.projectiles().front().age > 1,
                 "Reload did not pause firing or preserve rounds already in flight");
         gun.requestReload();
-        step(FlightWeapons::reloadSeconds / 2);
+        step(ProjectileWeapon::reloadSeconds / 2);
         require(!gun.reloadProgress() && gun.ammunition() == 4, "Repeated input delayed reload completion");
         step(PhysicsWorld::fixedStep);
         require(gun.ammunition() == 3, "Held trigger did not resume after reloading");
@@ -150,9 +158,82 @@ namespace
         require(!gun.reloadProgress() && gun.ammunition() == 3, "Crashed aircraft continued reloading");
     }
 
+    class BoxVehicle final : public VehicleInstance
+    {
+    public:
+        BoxVehicle(entt::registry& entities, PhysicsWorld& physics, glm::vec3 position)
+            : entities_(entities), entity_(entities.create())
+        {
+            entities_.emplace<Transform>(entity_, Transform{position});
+            physics.attachBox(entity_, glm::vec3{0.5f}, 100.0f);
+            voxels_.set({0, 0, 0}, 1);
+        }
+
+        ~BoxVehicle() override { entities_.destroy(entity_); }
+        entt::entity entity() const override { return entity_; }
+        float projectileRadius() const override { return 1.0f; }
+
+        std::optional<VoxelHit> traceProjectile(glm::vec3 start, glm::vec3 end,
+                                               const BodyState& previous, const BodyState& current) const override
+        {
+            return voxels_.trace(start - previous.transform.position, end - current.transform.position);
+        }
+
+        void projectileImpact(glm::vec3, glm::vec3, glm::vec3, float, float cutRadius) override
+        {
+            receivedCutRadius = cutRadius;
+        }
+
+        float receivedCutRadius = 0.0f;
+
+    private:
+        entt::registry& entities_;
+        entt::entity entity_;
+        VoxelGrid voxels_{{-0.5f, -0.5f, -0.5f}, {1, 1, 1}, 1.0f};
+    };
+
+    void registeredVehicleWeapons()
+    {
+        entt::registry entities;
+        World world(entities, WorldMode::dedicated);
+        auto shooter = std::make_unique<BoxVehicle>(entities, world.physics(), glm::vec3{0, 1500, 0});
+        auto target = std::make_unique<BoxVehicle>(entities, world.physics(), glm::vec3{20, 1500, 0});
+        const auto shooterId = shooter->entity();
+        const auto targetId = target->entity();
+        const auto& targetVehicle = *target;
+        const WeaponDefinition weapon{
+            .name = "TEST",
+            .muzzleSpeed = 2400.0f,
+            .projectileMass = 1.0f,
+            .roundsPerSecond = 1.0f,
+            .lifetime = 1.0f,
+            .vehicleCutRadius = 0.75f,
+            .terrainCutRadius = 0.5f,
+            .ammunition = 1,
+            .muzzleOffset = {0, 0.25f, 0},
+            .muzzleDirection = {1, 0, 0}
+        };
+        world.addVehicle(std::move(shooter), weapon);
+        world.addVehicle(std::move(target));
+        require(!world.weapon(targetId), "An unarmed vehicle received a weapon");
+
+        std::optional<WorldSoundEvent> shot;
+        world.setSoundSink([&](const WorldSoundEvent& event) {
+            if (event.kind == WorldSound::gun) shot = event;
+        });
+        world.weapon(shooterId)->setTrigger(true);
+        world.update(PhysicsWorld::fixedStep);
+        require(targetVehicle.receivedCutRadius == weapon.vehicleCutRadius,
+                "A registered vehicle did not receive the projectile damage from another vehicle");
+        require(shot && shot->source == shooterId, "A registered vehicle did not emit its gun sound");
+        near(shot->position, {0, 1500.25f, 0}, 0.001f, "Gun sound ignored the configured muzzle offset");
+        world.removeVehicle(targetId);
+        require(!entities.valid(targetId), "Removing a registered vehicle did not destroy its entity");
+    }
+
     void aimingHud()
     {
-        FlightWeapons gun;
+        ProjectileWeapon gun(aircraftWeapon);
         Terrain terrain{42617u};
         BodyState shooter{{{0,1200,0}},{0,0,-60},{0,0,0}};
         BodyState target{{{0,1200,-1000}},{80,0,-50},{0,0,0}};
@@ -178,7 +259,7 @@ int main()
 {
     try
     {
-        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); aimingHud();
+        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); registeredVehicleWeapons(); aimingHud();
         std::cout<<"Ballistic drop, moving intercept, voxel sweeps, terrain cuts, cadence, ammo, and aiming HUD passed\n";
         return EXIT_SUCCESS;
     }

@@ -189,7 +189,7 @@ struct HudLayout
 
 void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, int height, const Aircraft& aircraft,
                       const glm::quat& orientation, float altitudeAgl, bool targetLocked,
-                      std::optional<float> reloadProgress) const
+                      std::optional<float> reloadProgress, std::optional<glm::vec2> airfieldOffset) const
 {
     const float scale = std::min({width / 520.0f, height / 600.0f, 1.75f});
     const glm::vec2 canvas{width / scale, height / scale};
@@ -244,6 +244,18 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
     hud.box(altitude, {90, 32}, value, 2.7f);
     std::snprintf(value, sizeof(value), "%+.1f M/S", telemetry.verticalSpeed);
     hud.centeredText(altitude + glm::vec2{0, 29}, value, 1.45f, phosphor);
+    if (airfieldOffset && !aircraft.grounded)
+    {
+        const float range = glm::length(*airfieldOffset);
+        const float bearing = glm::degrees(std::atan2(airfieldOffset->x, -airfieldOffset->y));
+        const auto headingToField = (std::lround(bearing) + 360) % 360;
+        std::snprintf(value, sizeof(value), "AIRFIELD %03ld  %.1f KM", headingToField, range / 1000.0f);
+        hud.centeredText(altitude + glm::vec2{0, 48}, value, 1.25f, scaleColor);
+    }
+    if (aircraft.grounded)
+        hud.centeredText({centerX, 103.0f}, aircraft.wheelBrake ? "BRAKING" : "GROUND  Q/E STEER  SPACE BRAKE", 1.45f, phosphor);
+    if (aircraft.failedGear != 0)
+        hud.centeredText({centerX, 127.0f}, "GEAR DAMAGED", 1.45f, warning);
 
     const auto aim = projectDirection(viewProjection, aircraft.pitchAimLocked ? nose : aircraft.aim, canvas);
     hud.outline(HudLayout::circle(aim, 15.5f), 1.35f, telemetry.stalled || targetLocked ? warning : gold);

@@ -9,7 +9,9 @@
 #include "flight_model.h"
 #include "aircraft_crush.h"
 #include "aircraft_structure.h"
+#include "landing_gear.h"
 #include "effects/aircraft_debris.h"
+#include "vehicles/vehicle_instance.h"
 
 class Material;
 class Terrain;
@@ -21,7 +23,7 @@ class TerrainCollision;
 // step and crush voxels against the ground (see AircraftCrush). Connectivity,
 // rigid fragments, meshes, mass and the compound collider are committed once per
 // frame by commitDamage(), so a long crash costs one rebuild per frame, not per hit.
-class AircraftInstance
+class AircraftInstance final : public VehicleInstance
 {
 public:
     static constexpr std::size_t maxRigidDebris = 24;
@@ -30,8 +32,9 @@ public:
     // wreckage and the remaining voxels are scattered.
     static constexpr std::size_t minimumIntactVoxels = 150;
     AircraftInstance(entt::registry& entities, PhysicsWorld& physics, const Terrain& terrain,
-                     std::shared_ptr<Material> material, bool simulated = true);
-    ~AircraftInstance();
+                     std::shared_ptr<Material> material, bool simulated = true, bool runwayStart = false,
+                     const AircraftBlueprint* blueprint = nullptr);
+    ~AircraftInstance() override;
     AircraftInstance(const AircraftInstance&) = delete;
     AircraftInstance& operator=(const AircraftInstance&) = delete;
     void setVisible(bool visible);
@@ -45,23 +48,27 @@ public:
     void crash(const StaticImpact& impact);
     // Sweep through surviving voxels in the moving aircraft's local frame.
     std::optional<VoxelHit> traceProjectile(glm::vec3 start, glm::vec3 end,
-                                           const BodyState& previous, const BodyState& current) const;
-    void projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius);
-    bool collisionImpact(glm::vec3 localPoint, glm::vec3 normal, float closingSpeed, float energy);
+                                           const BodyState& previous, const BodyState& current) const override;
+    void projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius) override;
+    bool collisionImpact(glm::vec3 localPoint, glm::vec3 normal, float closingSpeed, float energy) override;
+    void stepMovement(float seconds) override;
     // Pass the terrain colliders so contact is handed to the crush model while they lag an edit.
-    void beforeStep(float seconds, const TerrainCollision* collision = nullptr);
-    void afterStep();
-    void commitDamage();
+    void beforeStep(float seconds, const TerrainCollision* collision = nullptr) override;
+    void afterStep() override;
+    void commitDamage() override;
     // Strongest yielding terrain contact since the last call.
-    std::optional<StaticImpact> takeImpact() { return std::exchange(impact_, std::nullopt); }
-    void animate();
-    void updateDebris(float seconds);
-    void updateEffects(float seconds);
+    std::optional<StaticImpact> takeImpact() override { return std::exchange(impact_, std::nullopt); }
+    void animate() override;
+    void updateDebris(float seconds) override;
+    void updateVisualEffects(float seconds) override;
     const AircraftStructure& structure() const { return structure_; }
     std::size_t debrisCount() const { return debris_.size(); }
     std::size_t voxelDebrisCount() const { return voxelDebris_ ? voxelDebris_->system()->particles().size() : 0; }
     bool crushing() const { return crushing_; }
-    entt::entity entity() const { return entity_; }
+    entt::entity entity() const override { return entity_; }
+    bool destroyed() const override { return state().obliterated; }
+    bool canFire() const override { return !state().crashed; }
+    float projectileRadius() const override { return 8.0f; }
     Aircraft& state() { return entities_.get<Aircraft>(entity_); }
     const Aircraft& state() const { return entities_.get<Aircraft>(entity_); }
     const Transform& transform() const { return entities_.get<Transform>(entity_); }
@@ -85,6 +92,8 @@ private:
     entt::entity smokeEmitter_ = entt::null;
     std::array<entt::entity, 2> wings_;
     std::array<entt::entity, 4> surfaces_;
+    std::array<entt::entity, LandingGear::hubs.size()> wheels_{entt::null, entt::null, entt::null};
+    std::array<float, LandingGear::hubs.size()> gearCompression_{};
     AircraftStructure structure_;
     AircraftCrush crush_;
     std::array<std::shared_ptr<const Mesh>,7> originalMeshes_;
@@ -102,4 +111,5 @@ private:
     bool crushing_ = false;
     bool structureDirty_ = false;
     bool colliderDirty_ = false;
+    bool runwayStart_ = false;
 };

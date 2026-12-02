@@ -10,7 +10,7 @@ AircraftDebris::AircraftDebris() : system_(std::make_shared<ParticleSystem>(capa
 void AircraftDebris::clear() { system_->clear(); heights_.clear(); }
 
 void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState& body,
-                          const StaticImpact& impact, const std::array<glm::quat,7>& rotations)
+                          const StaticImpact& impact, const std::array<glm::quat,7>& rotations, const std::array<glm::vec3,7>& pivots)
 {
     heights_.clear();
     std::vector<ParticleSpawn> burst;
@@ -25,7 +25,7 @@ void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState
     const auto drift=tangent*(0.18f/std::max(1.0f,glm::length(tangent)/60.0f));
     for (const auto& voxel : voxels.first(std::min(voxels.size(),capacity)))
     {
-        const auto hinge=AirplaneMesh::partOrigins[voxel.part];
+        const auto hinge=pivots[voxel.part];
         const auto local=hinge+rotations[voxel.part]*(voxel.center-hinge);
         const auto world=body.transform.position+body.transform.rotation*local;
         const auto jitter=glm::vec3{sample()*2-1,sample()*2-1,sample()*2-1};

@@ -1,11 +1,11 @@
-#include "flight_weapons.h"
+#include "projectile_weapon.h"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <glm/geometric.hpp>
 
-FlightWeapons::FlightWeapons(WeaponDefinition weapon, bool renderEffects)
+ProjectileWeapon::ProjectileWeapon(WeaponDefinition weapon, bool renderEffects)
     : weapon_(weapon), particles_(renderEffects ? std::make_shared<ParticleSystem>(4096) : nullptr)
 {
     if (weapon.roundsPerSecond <= 0 || weapon.muzzleSpeed <= 0 || weapon.lifetime <= 0 || weapon.projectileMass <= 0)
@@ -13,7 +13,7 @@ FlightWeapons::FlightWeapons(WeaponDefinition weapon, bool renderEffects)
     reset();
 }
 
-void FlightWeapons::reset()
+void ProjectileWeapon::reset()
 {
     ammunition_ = weapon_.ammunition;
     cooldown_ = hitFeedback_ = reloadRemaining_ = 0;
@@ -22,9 +22,8 @@ void FlightWeapons::reset()
     if (particles_) particles_->clear();
 }
 
-void FlightWeapons::emitImpact(glm::vec3 point, glm::vec3 normal, bool metal)
+void emitProjectileImpact(ParticleSystem& particles, glm::vec3 point, glm::vec3 normal, bool metal)
 {
-    if (!particles_) return;
     const auto reference = std::abs(normal.y) > 0.9f ? glm::vec3{1,0,0} : glm::vec3{0,1,0};
     const auto side = glm::normalize(glm::cross(normal,reference));
     const auto across = glm::cross(normal,side);
@@ -38,35 +37,35 @@ void FlightWeapons::emitImpact(glm::vec3 point, glm::vec3 normal, bool metal)
         p.radius = metal ? 0.04f : 0.10f; p.endRadius = metal ? 0.01f : 0.35f;
         p.lifetime = metal ? 0.22f : 0.6f;
         p.shape = metal ? ParticleShape::Disc : ParticleShape::Cloud;
-        particles_->emit(p);
+        particles.emit(p);
     }
 }
 
-void FlightWeapons::requestReload()
+void ProjectileWeapon::requestReload()
 {
     if (ammunition_ < weapon_.ammunition && reloadRemaining_ <= 0)
         reloadRemaining_ = reloadSeconds;
 }
 
-void FlightWeapons::setReplicaState(int ammunition, float hitFeedback, float reloadRemaining)
+void ProjectileWeapon::setReplicaState(int ammunition, float hitFeedback, float reloadRemaining)
 {
     ammunition_ = ammunition;
     hitFeedback_ = hitFeedback;
     reloadRemaining_ = reloadRemaining;
 }
 
-void FlightWeapons::emitMuzzle(const BodyState& shooter)
+void ProjectileWeapon::emitMuzzle(const BodyState& shooter)
 {
     if (!particles_) return;
     ParticleSpawn flash;
-    flash.position = Ballistics::muzzlePosition(shooter);
-    flash.velocity = Ballistics::muzzleVelocity(shooter);
+    flash.position = Ballistics::muzzlePosition(shooter, weapon_);
+    flash.velocity = Ballistics::muzzleVelocity(shooter, weapon_);
     flash.acceleration = glm::vec3{0}; flash.color = {1,0.8f,0.3f,0.9f};
     flash.radius = 0.20f; flash.endRadius = 0.03f; flash.lifetime = 0.025f;
     particles_->emit(flash);
 }
 
-void FlightWeapons::emitTracer(glm::vec3 start, glm::vec3 end, int samples)
+void ProjectileWeapon::emitTracer(glm::vec3 start, glm::vec3 end, int samples)
 {
     if (!particles_) return;
     for (int i = 0; i < samples; ++i)
@@ -82,13 +81,13 @@ void FlightWeapons::emitTracer(glm::vec3 start, glm::vec3 end, int samples)
     }
 }
 
-void FlightWeapons::stepEffects(float seconds)
+void ProjectileWeapon::stepEffects(float seconds)
 {
     if (particles_) particles_->update(seconds);
     hitFeedback_ = std::max(0.0f, hitFeedback_ - seconds);
 }
 
-void FlightWeapons::step(float seconds, const BodyState& shooter, entt::entity owner, bool enabled,
+void ProjectileWeapon::step(float seconds, const BodyState& shooter, entt::entity owner, bool enabled,
                          const Trace& trace, const Impact& impact)
 {
     if (seconds <= 0) return;
@@ -106,9 +105,8 @@ void FlightWeapons::step(float seconds, const BodyState& shooter, entt::entity o
     // Retain cadence when releasing/repressing the trigger; no click-rate exploit.
     if (trigger_ && enabled && !reloading && ammunition_ > 0 && cooldown_ <= 1e-6f && projectiles_.size() < 128)
     {
-        const auto velocity = Ballistics::muzzleVelocity(shooter) +
-                              shooter.transform.rotation * glm::vec3{0,0,-weapon_.muzzleSpeed};
-        projectiles_.push_back({Ballistics::muzzlePosition(shooter),velocity,owner,0,(fired_++ % 3)==0});
+        const auto velocity = Ballistics::launchVelocity(shooter, weapon_);
+        projectiles_.push_back({Ballistics::muzzlePosition(shooter, weapon_),velocity,owner,0,(fired_++ % 3)==0});
         --ammunition_;
         cooldown_ += 1.0f/weapon_.roundsPerSecond;
         emitMuzzle(shooter);
@@ -123,7 +121,7 @@ void FlightWeapons::step(float seconds, const BodyState& shooter, entt::entity o
         if (hit)
         {
             impact(*hit,p.velocity+Ballistics::gravity*(elapsed*hit->fraction),weapon_);
-            emitImpact(hit->point, hit->normal, hit->entity != entt::null);
+            if (particles_) emitProjectileImpact(*particles_, hit->point, hit->normal, hit->entity != entt::null);
             if (hit->entity != entt::null) hitFeedback_ = 0.18f;
             return true;
         }

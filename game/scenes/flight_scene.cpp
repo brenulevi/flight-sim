@@ -5,15 +5,17 @@
 #include "scene_ids.h"
 #include "scene/scene_manager.h"
 #include "ui/ui_canvas.h"
+#include "terrain/airfield.h"
 
-FlightScene::FlightScene(FlightWorldMode mode, std::string_view address, std::uint16_t port)
+FlightScene::FlightScene(WorldMode mode, std::string_view address, std::uint16_t port, bool runwayStart,
+                         const AircraftBlueprint* blueprint)
     : Scene(glm::radians(64.0f), 1.0f, TerrainStreamer::viewDistance * 2.0f),
-      world_(entities_, mode), camera_(world_.terrain(), Scene::camera())
+      world_(entities_, mode, runwayStart, blueprint), camera_(world_.terrain(), Scene::camera())
 {
-    if (mode == FlightWorldMode::offline) world_.spawnAiAircraft();
+    if (mode == WorldMode::offline) world_.spawnAiAircraft();
     const auto feed = [this](FlightFeedEvent event) { addFeedEvent(event); };
-    if (mode == FlightWorldMode::host) host_.emplace(world_, port, true, feed);
-    if (mode == FlightWorldMode::client) client_.emplace(world_, address, port, feed);
+    if (mode == WorldMode::host) host_.emplace(world_, port, true, feed);
+    if (mode == WorldMode::client) client_.emplace(world_, address, port, feed);
     environment_.ambientLight = glm::vec3{0.48f};
     environment_.sky.color = {0.62f, 0.76f, 0.87f};
     const float fogEnd = TerrainStreamer::viewDistance;
@@ -34,7 +36,8 @@ FlightScene::FlightScene(FlightWorldMode mode, std::string_view address, std::ui
         const auto& pose = aircraft.transform();
         hud_.build(canvas, view.viewProjection(), view.width, view.height, aircraft.state(), pose.rotation,
                    pose.position.y - world_.terrain().heightAt(pose.position.x, pose.position.z),
-                   targeting_.target() != entt::null, world_.weapons().reloadProgress());
+                   targeting_.target() != entt::null, world_.weapons().reloadProgress(),
+                   glm::vec2{Airfield::centerX - pose.position.x, (Airfield::northEnd + Airfield::southEnd) * 0.5f - pose.position.z});
     });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
         const auto& aircraft = world_.aircraft();
@@ -102,7 +105,7 @@ void FlightScene::onEnter()
     audio_.emplace();
     if (audio_->available())
     {
-        world_.setSoundSink([this](const FlightSoundEvent& event) { audio_->enqueue(event); });
+        world_.setSoundSink([this](const WorldSoundEvent& event) { audio_->enqueue(event); });
     }
 }
 
@@ -153,6 +156,11 @@ void FlightScene::update(const SceneUpdate& frame)
     }
     const bool paused = pauseMenu_.open();
     const bool controlsEnabled = !paused && !wasPaused;
+    if (controlsEnabled && !host_ && !client_ && input.key(GLFW_KEY_F6).pressed)
+    {
+        frame.scenes.requestScene(aircraftEditorSceneId);
+        return;
+    }
     if (controlsEnabled && input.key(GLFW_KEY_F2).pressed)
     {
         frame.scenes.requestScene(sandboxSceneId);
