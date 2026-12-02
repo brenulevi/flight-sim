@@ -140,7 +140,13 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float alignment = std::clamp(glm::dot(aim, airflow), -1.0f, 1.0f);
     const auto tangent = aim - airflow * alignment;
     const float errorAngle = std::atan2(glm::length(tangent), alignment);
-    const auto steer = unitOr(tangent, trackRight) * (airspeed * 1.05f * std::min(errorAngle, glm::radians(50.0f)));
+    const bool cursorSteering = !aircraft.keyboardSteering && !aircraft.autopilotSteering && !result.telemetry.stalled;
+    constexpr float basePathGain = 1.05f;
+    // Give small cursor corrections more authority and blend back to the base gain for large maneuvers.
+    const float pathGain = cursorSteering && !aircraft.recovering
+        ? std::lerp(1.45f, basePathGain, glm::smoothstep(glm::radians(5.0f), glm::radians(25.0f), errorAngle))
+        : basePathGain;
+    const auto steer = unitOr(tangent, trackRight) * (airspeed * pathGain * std::min(errorAngle, glm::radians(50.0f)));
     const auto liftDemand = steer + gravity * (worldUp - airflow * airflow.y);
     const float pathAcceleration = glm::dot(liftDemand, trackUp);
     const float lateralAcceleration = glm::dot(liftDemand, trackRight);
@@ -207,10 +213,11 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const auto localAim = glm::conjugate(rotation) * aim;
     const float noseYawError = std::atan2(localAim.x, -localAim.z);
     const float aimRudder = 0.052f * std::clamp(noseYawError, -0.7f, 0.7f) * (1.0f - separation);
+    const float bankGain = cursorSteering && !result.recovering ? 0.35f : 0.25f;
     const ControlSurfaces assist{
         (std::clamp(1.10f * (targetAlpha - alpha), -0.205f, 0.205f) + recoveryPitch / std::max(elevatorAuthority, 0.35f)) /
             elevatorGain,
-        std::clamp(0.25f * rollError, -0.14f, 0.14f) / aileronGain,
+        std::clamp(bankGain * rollError, -0.14f, 0.14f) / aileronGain,
         (0.17f * beta + 0.055f * coordinatedRate + aimRudder) / rudderGain,
     };
     result.surfaces = aircraft.crashed ? ControlSurfaces{} : moveSurfaces(aircraft, assist, seconds);

@@ -105,6 +105,40 @@ namespace
         }
     }
 
+    void smallAimChangesRespondPromptly()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        const Transform start{{0, 1000, 0}, glm::angleAxis(glm::radians(1.8f), glm::vec3{1, 0, 0})};
+        entities.emplace<Transform>(entity, start);
+        physics.attachCompound(entity, structure.colliders(), Aircraft::mass, {.damping = 0});
+        constexpr int stepsPerSecond = static_cast<int>(1.0f / PhysicsWorld::fixedStep + 0.5f);
+        for (const bool climb : {false, true})
+        {
+            Aircraft aircraft;
+            structure.updateAircraft(aircraft);
+            physics.resetBody(entity, start, {0, 0, -55}, glm::vec3{0});
+            aircraft.aerodynamicReferenceCenter = physics.bodyState(entity).centerOfMass;
+            const float targetAngle = glm::radians(climb ? 8.0f : 5.0f);
+            const float offset = std::sin(targetAngle);
+            aircraft.aim = {climb ? 0.0f : offset, climb ? offset : 0.0f, -std::cos(targetAngle)};
+
+            for (int step = 1; step <= 6 * stepsPerSecond; ++step)
+            {
+                physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+                const auto track = aircraft.telemetry.track;
+                const float angle = climb ? std::asin(track.y) : std::atan2(track.x, -track.z);
+                require(!aircraft.telemetry.stalled, "A small aim change caused a stall");
+                if (step == stepsPerSecond)
+                    require(angle > glm::radians(climb ? 3.7f : 2.5f), "The flight path responded too slowly to a small aim change");
+                if (step == 6 * stepsPerSecond)
+                    require(std::abs(angle - targetAngle) < glm::radians(1.0f), "The flight path failed to settle after a small aim change");
+            }
+        }
+    }
+
     void manualRudderControlsYaw()
     {
         const BodyState body{.linearVelocity = {0, 0, -55}};
@@ -133,6 +167,7 @@ int main()
     {
         diagonalAimKeepsRollAuthority();
         descendingAimTurnsDuringRollIn();
+        smallAimChangesRespondPromptly();
         manualRudderControlsYaw();
         std::cout << "Flight aim and manual rudder checks passed\n";
         return EXIT_SUCCESS;
