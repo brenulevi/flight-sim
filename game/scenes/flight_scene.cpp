@@ -31,7 +31,10 @@ FlightScene::FlightScene(WorldMode mode, std::string_view address, std::uint16_t
     camera_.resetChase(world_.aircraft().state().aim);
     camera_.updateChase(world_.aircraft().transform(), world_.aircraft().state(), world_.aircraft().transform().position, 0);
     updateSun();
-    addRenderSource([this](RenderQueue& queue) { world_.submitTerrain(queue, showWireframe_); });
+    addRenderSource([this](RenderQueue& queue) {
+        world_.submitTerrain(queue, showWireframe_);
+        world_.submitOrdnance(queue);
+    });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
         if (!camera_.flying() || (client_ && !client_->connected())) return;
         const auto& aircraft = world_.aircraft();
@@ -47,6 +50,7 @@ FlightScene::FlightScene(WorldMode mode, std::string_view address, std::uint16_t
         std::optional<BodyState> target;
         if (targeting_.target()!=entt::null) target=world_.bodyState(targeting_.target());
         weaponHud_.build(canvas,view,world_.weapons(),world_.bodyState(aircraft),world_.terrain(),target);
+        weaponHud_.buildBombs(canvas, view, world_, bombAim_ ? &*bombAim_ : nullptr);
     });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
         if (client_ && !client_->connected()) return;
@@ -241,6 +245,11 @@ void FlightScene::update(const SceneUpdate& frame)
     }
     if (audio_) audio_->update(world_, entities_, camera_.camera(), frame.deltaSeconds, camera_.flying(), true);
     world_.streamTerrain(camera_.camera().position());
+    if (world_.hasPylons())
+    {
+        bombAim_ = camera_.flying() ? world_.predictBombImpact() : std::nullopt;
+        world_.setGroundMarker(bombAim_ ? std::optional{bombAim_->point} : std::nullopt);
+    }
     updateSun();
 }
 
@@ -272,6 +281,11 @@ void FlightScene::updatePilotControls(const SceneUpdate& frame)
     }
     if (camera_.flying())
     {
+        if (frame.cursorCaptured)
+        {
+            if (input.key(GLFW_KEY_G).pressed) world_.cycleBomb();
+            if (input.key(GLFW_KEY_B).pressed) world_.releaseBomb();
+        }
         camera_.updateLookAround(frame.cursorCaptured && input.key(GLFW_KEY_C).down && !aircraft.state().crashed,
                                   frame.deltaSeconds, mouse);
         controls_.update(aircraft.state(), aircraft.transform().rotation, camera_.steeringCamera(), input, frame.deltaSeconds, mouse,

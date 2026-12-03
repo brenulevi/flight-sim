@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/ui_controls.h"
+
 class UiCanvas;
 struct RenderView;
 struct SceneUpdate;
@@ -17,5 +19,5 @@ private:
     bool open_ = false;
     Action focused_ = Action::resume;
     Action hovered_ = Action::none;
-    Action pressed_ = Action::none;
+    UiClick<Action> click_;
 };

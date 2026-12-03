@@ -82,6 +82,7 @@ public:
     std::span<const ControlReport> controls() const { return controls_; }
     std::span<const PropellerReport> propellers() const { return propellerReports_; }
     std::optional<glm::vec3> wheelHub(std::size_t wheel) const;
+    std::optional<glm::vec3> pylonPosition(std::size_t pylon) const;
     bool propellerAttached(std::size_t propeller) const;
     // Surviving share of a module's voxels.
     float moduleHealth(std::size_t module) const;
@@ -108,7 +109,7 @@ private:
     struct ModuleDesign
     {
         glm::ivec3 low, high; // Part 0 cells, inclusive.
-        std::size_t cells;
+        std::vector<glm::ivec3> cells;
     };
     struct WheelDesign
     {

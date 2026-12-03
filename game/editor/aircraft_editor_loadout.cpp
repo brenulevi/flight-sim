@@ -4,6 +4,7 @@
 
 #include "aircraft_editor_style.h"
 #include "flight/aircraft_weapon.h"
+#include "flight/aircraft_bomb.h"
 
 using namespace workshop;
 
@@ -64,6 +65,32 @@ void AircraftWorkshop::buildLoadoutPanel(float y)
     amount(loadoutCapacity_.loadedFuel(loadout), loadoutCapacity_.fuelLiters, 10, &AircraftLoadout::fuelLiters);
     labels_.push_back({{panelX, y + 2}, "FUEL TANKS SET THE CAPACITY", muted, 1.0f});
     labels_.push_back({{panelX, y + 16}, "EACH LITER WEIGHS 0.8 KG", muted, 1.0f});
+    y += 42;
+
+    labels_.push_back({{panelX, y}, "BOMBS BY PYLON", muted, 1.0f});
+    y += 16;
+    const auto& pylons = blueprint_->layout().pylons;
+    if (pylons.empty())
+        labels_.push_back({{panelX, y}, "ADD PYLONS IN PARTS", muted, 1.0f});
+    constexpr float labelWidth = 24;
+    constexpr float width = (panelWidth - labelWidth - 9) / bombPresets.size();
+    for (std::size_t index = 0; index < pylons.size(); ++index, y += 25)
+    {
+        labels_.push_back({{panelX, y + 5}, format("%zu", index + 1), ink, 1.0f});
+        for (std::size_t choice = 0; choice < bombPresets.size(); ++choice)
+        {
+            const auto type = static_cast<BombType>(choice);
+            auto& button = addButton({{panelX + labelWidth + choice * (width + 3), y}, {width, 22}},
+                                     std::string(bombPreset(type).name), [this, index, type] {
+                if (blueprint_->layout().pylons.at(index).bomb == type) return;
+                beginEdit();
+                blueprint_->setPylonBomb(index, type);
+                edited();
+            });
+            button.small = true;
+            button.active = pylons[index].bomb == type;
+        }
+    }
 }
 
 void AircraftWorkshop::changeLoadout(const AircraftLoadout& loadout)

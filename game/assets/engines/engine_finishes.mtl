@@ -1,0 +1,11 @@
+newmtl aluminum
+Kd 0.62 0.66 0.70
+
+newmtl steel
+Kd 0.90 0.91 0.90
+
+newmtl dark_steel
+Kd 0.14 0.21 0.24
+
+newmtl copper
+Kd 0.95 0.47 0.13

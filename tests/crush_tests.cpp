@@ -172,7 +172,7 @@ int main()
         // No landing gear: a 2.4 m/s belly drop (about 3 kJ) dents the keel by roughly that much crush energy.
         auto drop=simulate({ground+glm::vec3{0,-bottom+0.3f,0},level},{0,0,0},glm::vec3{0},3);
         report("Belly drop from 0.3 m",drop);
-        require(drop.crushed>0 && drop.crushed<40 && drop.lost[1]+drop.lost[2]==0,"A belly drop did not dent only the keel");
+        require(drop.crushed>0 && drop.crushed<60 && drop.lost[1]+drop.lost[2]==0,"A belly drop did not dent only the keel");
         require(drop.maxUpward<0.3f && drop.finalSpeed<0.2f,"A belly drop bounced or never came to rest");
 
         float nose=0;

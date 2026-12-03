@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "flight/aircraft_bomb.h"
 #include "flight/aircraft_weapon.h"
 #include "flight/flight_weapon_hud.h"
 #include "rendering/perspective_camera.h"
@@ -68,6 +69,35 @@ namespace
         require(terrain.solidAt(point-glm::vec3{0,2,0}),"Light ammunition made a crash-sized crater");
         const auto mesh = terrain.buildChunk(Terrain::chunkAt(x,z));
         require(mesh.revision==terrain.chunkRevision(mesh.coord),"Edited terrain mesh has an old revision");
+    }
+
+    void bombPredictionAndCrater()
+    {
+        const glm::vec3 mount{1.6f, -0.2f, 0.1f};
+        Terrain terrain{42617u};
+        const float top = terrain.heightAt(25.0f, 25.0f);
+        const BodyState body{{{25.0f, top + 110.0f, 25.0f}}, {8, 0, -35}, {0, 1, 0}, {0.2f, 0, 0}};
+        AircraftBomb bomb(BombType::heavy, mount, body);
+        near(bomb.velocity(), body.linearVelocity + glm::cross(body.angularVelocity, mount + bombOffset - body.centerOfMass),
+             0.001f, "Bomb did not inherit the velocity of its mount");
+        const auto predicted = bomb.predict(terrain);
+        require(predicted.has_value(), "Bomb did not predict an impact");
+        std::optional<BombImpact> actual;
+        while (!actual && !bomb.expired()) actual = bomb.step(terrain);
+        require(actual && actual->seconds == predicted->seconds && actual->point == predicted->point,
+                "Bomb missed its predicted point and time of impact");
+
+        std::size_t previous = 0;
+        for (const auto type : {BombType::light, BombType::medium, BombType::heavy})
+        {
+            Terrain edited{42617u, true};
+            const auto chunks = edited.carveBlast(actual->point, actual->normal, bombPreset(type).craterRadius);
+            require(!chunks.empty() && edited.recordedEdits().size() > previous, "Bomb types did not produce distinct voxel craters");
+            require(!edited.solidAt(actual->point - actual->normal * 0.4f), "Bomb did not clear the impact surface");
+            previous = edited.recordedEdits().size();
+            const auto revised = AircraftBomb(type, mount, body).predict(edited);
+            require(revised && revised->seconds > predicted->seconds, "Bomb prediction did not account for the crater");
+        }
     }
 
     void gunSimulation()
@@ -284,7 +314,7 @@ int main()
 {
     try
     {
-        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); finiteAmmunition(); registeredVehicleWeapons(); aimingHud();
+        dropAndLead(); sweptVoxelsAndTerrain(); bombPredictionAndCrater(); gunSimulation(); gunReload(); finiteAmmunition(); registeredVehicleWeapons(); aimingHud();
         std::cout<<"Ballistic drop, moving intercept, voxel sweeps, terrain cuts, cadence, ammo, and aiming HUD passed\n";
         return EXIT_SUCCESS;
     }

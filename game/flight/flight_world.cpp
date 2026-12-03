@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include "aircraft_blueprint.h"
 #include "aircraft_weapon.h"
+#include "airplane_mesh.h"
 #include "rendering/material.h"
 #include "world/world_assets.h"
 
@@ -40,6 +42,14 @@ FlightWorld::FlightWorld(entt::registry& entities, WorldMode mode, bool runwaySt
             aircraft().setVisible(false);
         }
         return;
+    }
+
+    if (!aircraft().structure().layout().pylons.empty())
+    {
+        pylonMesh_ = AirplaneMesh::pylon();
+        for (std::size_t i = 1; i < bombMeshes_.size(); ++i)
+            bombMeshes_[i] = AirplaneMesh::bomb(static_cast<BombType>(i));
+        resetBombs();
     }
 
     cube_ = entities.create();
@@ -106,6 +116,120 @@ void FlightWorld::resetAircraft()
 {
     aircraft().reset();
     weapons().reset();
+    resetBombs();
+}
+
+void FlightWorld::resetBombs()
+{
+    pylonLoads_.fill(BombType::empty);
+    fallingBombs_.clear();
+    bombSelection_ = BombType::light;
+    if (!hasPylons()) return;
+    const auto& pylons = aircraft().structure().layout().pylons;
+    for (std::size_t i = 0; i < pylons.size(); ++i) pylonLoads_[i] = pylons[i].bomb;
+}
+
+int FlightWorld::bombsAboard() const
+{
+    if (!hasPylons()) return 0;
+    int total = 0;
+    const auto& structure = aircraft().structure();
+    for (std::size_t i = 0; i < structure.layout().pylons.size(); ++i)
+        total += pylonLoads_[i] != BombType::empty && structure.pylonPosition(i).has_value();
+    return total;
+}
+
+std::optional<std::size_t> FlightWorld::nextBomb() const
+{
+    if (!hasPylons() || !aircraft().canFire()) return std::nullopt;
+    const auto& structure = aircraft().structure();
+    std::optional<std::size_t> first;
+    for (std::size_t i = 0; i < structure.layout().pylons.size(); ++i)
+    {
+        if (pylonLoads_[i] == BombType::empty || !structure.pylonPosition(i)) continue;
+        if (pylonLoads_[i] == bombSelection_) return i;
+        if (!first) first = i;
+    }
+    return first;
+}
+
+BombType FlightWorld::selectedBomb() const
+{
+    if (const auto i = nextBomb()) return pylonLoads_[*i];
+    return BombType::empty;
+}
+
+void FlightWorld::cycleBomb()
+{
+    const auto selected = selectedBomb();
+    if (selected == BombType::empty) return;
+    const auto& structure = aircraft().structure();
+    constexpr int count = static_cast<int>(BombType::count) - 1;
+    for (int offset = 1; offset < count; ++offset)
+    {
+        const auto candidate = static_cast<BombType>(1 + (static_cast<int>(selected) - 1 + offset) % count);
+        for (std::size_t i = 0; i < structure.layout().pylons.size(); ++i)
+            if (pylonLoads_[i] == candidate && structure.pylonPosition(i))
+            {
+                bombSelection_ = candidate;
+                return;
+            }
+    }
+}
+
+bool FlightWorld::releaseBomb()
+{
+    if (const auto i = nextBomb())
+    {
+        fallingBombs_.emplace_back(pylonLoads_[*i], *aircraft().structure().pylonPosition(*i), bodyState(aircraft()));
+        pylonLoads_[*i] = BombType::empty;
+        return true;
+    }
+    return false;
+}
+
+std::optional<BombImpact> FlightWorld::predictBombImpact() const
+{
+    if (const auto i = nextBomb())
+        return AircraftBomb(pylonLoads_[*i], *aircraft().structure().pylonPosition(*i), bodyState(aircraft())).predict(terrain());
+    return std::nullopt;
+}
+
+void FlightWorld::stepOrdnance()
+{
+    std::erase_if(fallingBombs_, [&](AircraftBomb& bomb) {
+        if (const auto impact = bomb.step(terrain()))
+        {
+            bombImpact(impact->point, impact->normal, bombPreset(bomb.type()).craterRadius);
+            return true;
+        }
+        return bomb.expired();
+    });
+}
+
+void FlightWorld::submitOrdnance(RenderQueue& queue) const
+{
+    if (!hasPylons()) return;
+    const auto& structure = aircraft().structure();
+    const auto& pose = aircraft().transform();
+    const auto translate = [](glm::vec3 point) { return glm::translate(glm::mat4{1}, point); };
+    const auto plane = translate(pose.position) * glm::mat4_cast(pose.rotation);
+    for (std::size_t i = 0; i < structure.layout().pylons.size(); ++i)
+        if (const auto mount = structure.pylonPosition(i))
+        {
+            queue.push_back({*pylonMesh_, *material_, plane * translate(*mount)});
+            if (const auto& mesh = bombMeshes_[static_cast<std::size_t>(pylonLoads_[i])])
+                queue.push_back({*mesh, *material_, plane * translate(*mount + bombOffset)});
+        }
+    constexpr glm::vec3 up{0, 1, 0};
+    for (const auto& bomb : fallingBombs_)
+    {
+        const auto velocity = bomb.velocity();
+        const auto direction = glm::length(velocity) > 0.01f ? glm::normalize(velocity) : glm::vec3{0, 0, -1};
+        const auto rotation = glm::quatLookAtRH(direction, std::abs(direction.y) > 0.98f ? glm::vec3{1, 0, 0} : up);
+        queue.push_back({*bombMeshes_[static_cast<std::size_t>(bomb.type())], *material_,
+                         translate(bomb.position()) * glm::mat4_cast(rotation)});
+    }
 }
 
 void FlightWorld::resetPeerAircraft(std::uint32_t id)

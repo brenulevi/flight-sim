@@ -15,6 +15,7 @@ add_library(engine STATIC
     rendering/lighting.cpp
     rendering/material.cpp
     rendering/mesh.cpp
+    rendering/obj_geometry.cpp
     rendering/perspective_camera.cpp
     rendering/orthographic_camera.cpp
     ui/bitmap_font.cpp
@@ -32,6 +33,7 @@ add_library(engine STATIC
     rendering/vertex_array.cpp
     rendering/vertex_buffer.cpp
     rendering/vertex_buffer_layout.cpp
+    voxel/voxel_grid.cpp
 )
 target_compile_features(engine PUBLIC cxx_std_20)
 target_include_directories(engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -51,7 +53,8 @@ target_link_libraries(engine
 if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG)
     mine_flight_optimize_debug_sources(
         particles/particle_system.cpp
-        particles/particle_renderer.cpp)
+        particles/particle_renderer.cpp
+        voxel/voxel_grid.cpp)
 endif()
 
 # Games provide configureGame(); tools and tests can link engine with their own main.

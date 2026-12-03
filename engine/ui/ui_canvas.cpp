@@ -26,6 +26,14 @@ void UiCanvas::rectangle(glm::vec2 p, glm::vec2 size, glm::vec4 color)
 {
     quad(p,p+glm::vec2{size.x,0},p+size,p+glm::vec2{0,size.y},color);
 }
+void UiCanvas::framedRectangle(UiRect bounds, glm::vec4 border, glm::vec4 fill, float width)
+{
+    if (!std::isfinite(width) || width < 0) throw std::invalid_argument("UI border width must be nonnegative");
+    const glm::vec2 inset{width};
+    if (width > 0) rectangle(bounds.position, bounds.size, border);
+    if (glm::all(glm::greaterThan(bounds.size, 2.0f * inset)))
+        rectangle(bounds.position + inset, bounds.size - 2.0f * inset, fill);
+}
 void UiCanvas::line(glm::vec2 a, glm::vec2 b, float width, glm::vec4 color)
 {
     if (!std::isfinite(width) || width <= 0) throw std::invalid_argument("UI stroke width must be positive");

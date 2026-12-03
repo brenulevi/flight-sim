@@ -48,9 +48,28 @@ namespace
         canvas.clear({320,240});
         require(canvas.vertices().empty() && canvas.size()==glm::vec2{320,240},"UI frame reset retained old geometry");
     }
+
+    void controls()
+    {
+        const UiRect bounds{{10,20},{30,40}};
+        require(bounds.contains({10,20}) && !bounds.contains({40,60}), "UI hit-testing lost its half-open bounds");
+        UiClick<int> click;
+        click.press(1);
+        require(!click.release(2) && !click.release(1), "Releasing over another control retained the original press");
+        click.press(1);
+        require(click.release(1) && !click.release(1), "A click on one control must activate exactly once");
+        click.press(1);
+        click.cancel();
+        require(!click.release(1), "A canceled press activated its control");
+
+        UiCanvas canvas;
+        canvas.framedRectangle(bounds, {1,0,0,1}, {0,1,0,1});
+        require(canvas.vertices().size() == 12 && canvas.vertices()[6].position == glm::vec2{11,21} &&
+                canvas.vertices()[6].color == glm::vec4{0,1,0,1}, "A framed rectangle lost its inset fill");
+    }
 }
 int main()
 {
-    try { geometryAndText(); std::cout<<"Orthographic projection, UI shapes, text layout, and validation passed\n"; return EXIT_SUCCESS; }
+    try { geometryAndText(); controls(); std::cout<<"Orthographic projection, UI shapes, text layout, and controls passed\n"; return EXIT_SUCCESS; }
     catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; return EXIT_FAILURE; }
 }

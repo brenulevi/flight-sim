@@ -5,6 +5,7 @@
 #include <string>
 
 #include "scene/scene.h"
+#include "ui/ui_controls.h"
 
 enum class WorldMode;
 
@@ -39,7 +40,7 @@ private:
     Page page_ = Page::home;
     Control focused_ = Control::offline;
     Control hovered_ = Control::none;
-    Control pressed_ = Control::none;
+    UiClick<Control> click_;
     std::size_t caret_ = 0;
     bool selectAll_ = false;
     std::string error_;

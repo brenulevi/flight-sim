@@ -13,6 +13,7 @@ class ImpactParticles
 public:
     ImpactParticles();
     void emit(const StaticImpact& impact);
+    void emitBlast(glm::vec3 point, glm::vec3 normal, float radius);
     void step(float seconds, const Terrain& terrain);
     std::shared_ptr<ParticleSystem> system() const { return system_; }
 

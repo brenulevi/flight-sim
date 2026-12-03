@@ -63,3 +63,28 @@ void ImpactParticles::step(float seconds, const Terrain& terrain)
 {
     system_->update(seconds,[&terrain](float x,float z){ return terrain.heightAt(x,z); });
 }
+
+void ImpactParticles::emitBlast(glm::vec3 point, glm::vec3 normal, float radius)
+{
+    emit({point, normal, radius * 10.0f, -normal * radius * 10.0f});
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    constexpr glm::vec4 gold{1.0f, 0.65f, 0.13f, 0.9f};
+    constexpr glm::vec4 orange{0.95f, 0.24f, 0.04f, 0.75f};
+    for (int i = 0; i < 40; ++i)
+    {
+        const float angle = unit(random_) * 2.0f * std::numbers::pi_v<float>;
+        const glm::vec3 direction{std::cos(angle), unit(random_) + 0.2f, std::sin(angle)};
+        ParticleSpawn puff;
+        puff.position = point + normal * 0.3f + direction * (radius * 0.2f * unit(random_));
+        puff.velocity = direction * radius * (1.0f + unit(random_) * 2.0f);
+        puff.acceleration = up * 1.6f;
+        puff.color = glm::mix(gold, orange, unit(random_));
+        puff.radius = radius * 0.12f;
+        puff.endRadius = radius * 0.48f;
+        puff.lifetime = 0.28f + 0.32f * unit(random_);
+        puff.drag = 2.0f;
+        puff.seed = 80.0f * unit(random_);
+        puff.shape = ParticleShape::Cloud;
+        system_->emit(puff);
+    }
+}

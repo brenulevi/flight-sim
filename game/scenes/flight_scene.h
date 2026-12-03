@@ -51,6 +51,7 @@ private:
     FlightTargeting targeting_;
     FlightTargetHud targetHud_;
     FlightWeaponHud weaponHud_;
+    std::optional<BombImpact> bombAim_;
     FlightForceOverlay forceOverlay_;
     FlightPauseMenu pauseMenu_;
     entt::entity sun_ = entt::null;

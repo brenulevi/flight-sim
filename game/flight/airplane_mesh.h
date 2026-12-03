@@ -40,5 +40,7 @@ public:
     // A strut of this length above the hub, and the wheel.
     static std::shared_ptr<const Mesh> landingGear(float strut);
     static std::shared_ptr<const Mesh> propeller();
+    static std::shared_ptr<const Mesh> pylon();
+    static std::shared_ptr<const Mesh> bomb(BombType type);
     static Transform propellerTransform(glm::vec3 mount, const PropellerMount& propeller);
 };

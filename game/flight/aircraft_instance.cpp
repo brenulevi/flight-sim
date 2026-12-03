@@ -811,7 +811,7 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         float mass=0;
         const auto extent=fragment.voxels.size();
         for (int z=0; z<extent.z; ++z) for (int y=0; y<extent.y; ++y) for (int x=0; x<extent.x; ++x)
-            if (const auto voxel=fragment.voxels.get({x,y,z})) mass+=voxelInfo(voxel).mass;
+            if (const auto voxel=fragment.voxels.get({x,y,z})) mass+=voxelMass(voxel);
         // A compound of merged voxel boxes keeps a torn wing shaped like a wing, so it
         // tumbles and slides instead of rolling like a crate.
         physics_.attachCompound(e,fragment.voxels.boxes(voxelDensities(),-center),mass,{.friction=0.6f,.restitution=0,.damping=0.04f});

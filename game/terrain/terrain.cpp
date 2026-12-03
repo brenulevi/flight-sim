@@ -97,6 +97,12 @@ std::vector<ChunkCoord> Terrain::carveBullet(glm::vec3 point, glm::vec3 normal, 
     return carve(point - normal * (destructionVoxelSize * 0.5f), {1,0,0}, radius, 1);
 }
 
+std::vector<ChunkCoord> Terrain::carveBlast(glm::vec3 point, glm::vec3 normal, float radius)
+{
+    if (radius <= 0) return {};
+    return carve(point - normal * (0.2f * radius), {1, 0, 0}, radius, 1);
+}
+
 std::vector<ChunkCoord> Terrain::carveCrater(const glm::vec3& point, const glm::vec3& normal,
                                           const glm::vec3& velocity)
 {

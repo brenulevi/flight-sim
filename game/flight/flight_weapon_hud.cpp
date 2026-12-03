@@ -1,4 +1,5 @@
 #include "flight_weapon_hud.h"
+#include "flight_world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -102,4 +103,49 @@ void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const Proj
              (weapons.ammunition() > 0 ? "LMB: FIRE   R: RELOAD" : "EMPTY - R: RELOAD"),white);
     text(canvas,{20,size.y-66},target ? (solution ? "NOSE CROSS TO AIM RING" : "TARGET OUT OF GUN RANGE")
                                          : "MMB: LOCK FOR LEAD + DROP",white);
+}
+
+void FlightWeaponHud::buildBombs(UiCanvas& canvas, const RenderView& view, const FlightWorld& world,
+                                const BombImpact* aim) const
+{
+    if (!world.hasPylons() || view.width <= 0 || view.height <= 0) return;
+    const float scale = std::min({view.width / 520.0f, view.height / 600.0f, 1.75f});
+    const glm::vec2 size{view.width / scale, view.height / scale};
+    canvas.setSize(size);
+    const auto type = world.selectedBomb();
+    if (type == BombType::empty)
+    {
+        text(canvas, {20, size.y - 128}, "BOMBS EMPTY", amber);
+        return;
+    }
+    const auto name = bombPreset(type).name;
+    char status[96];
+    std::snprintf(status, sizeof(status), "BOMBS %d  %.*s   G: SELECT   B: DROP", world.bombsAboard(),
+                  static_cast<int>(name.size()), name.data());
+    text(canvas, {20, size.y - 128}, status, amber);
+    if (!aim) return;
+
+    const auto projected = project(view, size, aim->point);
+    if (projected)
+    {
+        constexpr std::array outline{glm::vec2{0, -12}, glm::vec2{12, 0}, glm::vec2{0, 12}, glm::vec2{-12, 0}};
+        for (std::size_t i = 0; i < outline.size(); ++i)
+            line(canvas, *projected + outline[i], *projected + outline[(i + 1) % outline.size()], amber);
+        char time[32];
+        std::snprintf(time, sizeof(time), "BOMB %.1f S", aim->seconds);
+        text(canvas, *projected + glm::vec2{16, 6}, time, amber);
+        return;
+    }
+
+    const auto clip = view.viewProjection() * glm::vec4{aim->point, 1.0f};
+    glm::vec2 direction{clip.x * size.x, -clip.y * size.y};
+    if (glm::length(direction) < 0.001f) direction = {0, 1};
+    direction = glm::normalize(direction);
+    const auto half = size * 0.5f - glm::vec2{40, 76};
+    const auto offset = direction / std::max(std::abs(direction.x) / half.x, std::abs(direction.y) / half.y);
+    const auto tip = size * 0.5f + offset;
+    const glm::vec2 side{-direction.y, direction.x};
+    line(canvas, tip, tip - direction * 10.0f + side * 6.0f, amber);
+    line(canvas, tip, tip - direction * 10.0f - side * 6.0f, amber);
+    text(canvas, tip - direction * 26.0f - glm::vec2{16, 6}, "BOMB", amber);
 }

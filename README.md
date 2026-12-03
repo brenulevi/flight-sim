@@ -12,6 +12,7 @@ A second, blue-tinted airplane patrols a 600 m radius circle ahead of the starti
 - Hold **C** and move the mouse to look around your airplane while keeping the flight-path target fixed. Release **C** to smoothly return to the chase view. **WASD**, **Q / E**, and throttle controls remain available while looking around.
 - **Middle mouse button** designates the aircraft nearest the amber aim ring (screen center in free camera). A lock turns the aim ring and target marker red and shows range, speed, altitude above terrain, and closing speed; positive closing speed means you are getting closer. The lock follows the aircraft offscreen with an edge indicator. Click the locked aircraft again or click empty space to release it. Terrain blocking the view, destruction, or range beyond 8 km clears the lock.
 - Hold **Left mouse button** to fire the forward-mounted gun. Press **R** in flight to reload. Reloading takes two seconds, and a progress bar follows the steering aim ring. Firing is disabled during reload, in free camera, after a crash, or with the cursor released.
+- In solo flight, press **G** to select a carried bomb type and **B** to release one bomb. The HUD diamond shows the predicted impact and time to ground. A yellow ring marks the same point on the terrain. Light, medium and heavy bombs carve progressively larger craters. The stock airplane carries two of each.
 - With an aircraft designated, align the **green nose cross** with the small amber **AIM** ring. This cue compensates for target motion, your airplane's inherited muzzle velocity, and gravity. The gun panel shows flight time or **TARGET OUT OF GUN RANGE**. The large steering ring commands the nose, and the gun fires along the aircraft's nose direction.
 - **Esc** opens the pause menu and releases the mouse. Select **Resume** or press **Esc** again to keep flying. Select **Disconnect** to return to the main menu. Offline flight pauses while the menu is open. Multiplayer sessions continue running, and disconnecting as the host ends the session for everyone.
 
@@ -46,16 +47,19 @@ The workshop has four modes, chosen with the tabs at the top or **Tab** (**Shift
 
 | Part | Size (cells) | Value | Mass |
 | --- | --- | --- | --- |
-| Flat 4 / Inline 6 / Radial 9 / V12 engine | 6×4×8 / 6×6×12 / 10×10×6 / 8×8×16 | 90 / 160 / 225 / 400 kW | 320 g per voxel |
+| Flat 4 / Inline 6 / Radial 9 / V12 engine | 6×4×8 / 6×6×12 / 10×10×6 / 8×8×16 | 90 / 160 / 225 / 400 kW | 61 / 138 / 192 / 328 kg |
 | Ammunition box S / M / L | 4×3×4 / 4×4×6 / 6×5×8 | 300 / 600 / 1200 standard rounds | 120 g per voxel |
 | Fuel tank S / M / L | 4×3×4 / 4×4×6 / 6×5×8 | 40 / 85 / 210 liters | 50 g per voxel, dry |
 | Pilot | 4×8×5 | one per aircraft | 80 kg |
 
-- Click a card in the library, then a face in the viewport. The part sits against that face, centered on the clicked cell; **Shift + click** embeds it in the structure around the clicked cell instead. The preview is teal where the box is free, amber where the part will replace structure voxels, and red where other parts or control surfaces block it. **R** turns the part so its length runs along Z, X or Y. With mirroring on, a part away from the centerline gets a twin on the other side, and one that crosses the centerline snaps onto it. **Esc** stops placing.
+- Click a card in the library, then a face in the viewport. The part sits against that face, centered on the clicked cell; **Shift + click** embeds it in the structure around the clicked cell instead. The preview is teal when the part fits, amber where it will replace structure voxels, and red where other parts or control surfaces block it. You can build into the gaps around an engine's cylinders. **R** turns the part so its length runs along Z, X or Y. With mirroring on, a part away from the centerline gets a twin on the other side, and one that crosses the centerline snaps onto it. **Esc** stops placing.
 - **V Select** picks a part. A selected part can be turned (**R**), moved (**G**, then click where it goes; **Esc** puts it back) or deleted (**Delete**). Right-click a part while placing to remove it.
 - **N Propeller** mounts on the clicked face and pulls away from it (up to eight). All engines add their power, and every propeller still attached takes an equal share of it. A selected propeller reverses with **R**, and dragging its colored X, Y or Z ring tilts it (**Shift** snaps to 15°, **Esc** cancels the drag).
+- **B Pylon** installs a bomb mount on an open underside face of the fixed airframe. With **Mirror** enabled, it also installs the matching mount when there is space. Right-click the anchor voxel with the tool active to remove the pylon.
 - **W Wheel** mounts below the clicked voxel (up to eight). With a wheel selected, **S** toggles steering and **[ ]** change strut length; the inspector also toggles brakes, and its rings tilt it.
 - Fuel tanks set how much fuel the aircraft can carry and ammunition boxes how many rounds. Parts are voxels of their own block types, so they add mass, collide and take damage like the rest of the airframe.
+
+The engine models live in [`game/assets/engines/`](game/assets/engines/). Edit the OBJ meshes in meters with +Y up, the nose facing −Z, and the mounting bounds starting at (0, 0, 0). Export closed solids with outward-facing triangles or convex faces. Use the material names from `engine_finishes.mtl` to select the in-game finishes. The Radial 9 uses aluminum, steel and dark steel. Rebuild and restart to load the updated meshes as 10 cm voxels.
 
 **Controls**
 
@@ -69,6 +73,7 @@ The workshop has four modes, chosen with the tabs at the top or **Tab** (**Shift
 
 - Choose **Light**, **Standard**, or **Heavy** ammunition and set how many rounds to carry. Light rounds take less space and deal less damage. Heavy rounds take more space and deal more damage.
 - Set your starting fuel in liters. **Max** fills to the current limit as the design changes.
+- Assign a **Light**, **Medium**, or **Heavy** bomb to each numbered pylon, or choose **Empty**. **Test Fly** and **Save** use these assignments.
 - **Test Fly** uses the current loadout, and **Save** keeps it with the design. **R** reloads from the rounds aboard, and the engine loses thrust when fuel runs out. Restarting after a crash restores the starting loadout.
 - The right edge of the flight screen, outside the HUD symbology, shows remaining fuel, fuel mass, total aircraft mass, and estimated time to empty at the current burn rate. Each liter adds 0.8 kg to the simulated mass, which falls as fuel burns.
 
@@ -236,11 +241,12 @@ engine/
   platform/          Window and input
   net/               Standalone IPv4 UDP transport
   audio/             Standalone sound playback and spatial mixing
-  rendering/         Renderer, cameras, meshes, materials, and OpenGL resources
-  ui/                UI canvas, bitmap text, and orthographic rendering
+  rendering/         Renderer, cameras, OBJ geometry loading, materials, and OpenGL resources
+  ui/                UI canvas, hit testing, click tracking, and bitmap text
   particles/         Reusable particle simulation, billboard and instanced cube rendering
   ecs/               Shared entity components
   physics/           Rigid bodies, static mesh colliders, and impact reporting
+  voxel/             CPU voxel volumes, surface meshing, and collision box merging
   assets/shaders/    Shared shadow shaders
 game/
   game.cpp           Startup settings, scene registration, and initial scene selection
@@ -249,7 +255,6 @@ game/
   flight/            World simulation, aircraft parts, controls, camera, crash handling, and HUD
   net/               Multiplayer protocol, replication, and dedicated server entry point
   terrain/           Generation, streaming, and terrain collision management
-  voxel/             CPU voxel volumes, surface meshing, and collision box merging
   effects/           Impact particles
   assets/            Game shaders and textures
 cmake/               Third-party dependency configuration
@@ -332,6 +337,8 @@ The current scene finishes the frame, then `Application` applies the pending cha
 
 ## Meshes, materials, and rendering
 
+`loadObj` in `engine/rendering/obj_geometry.h` reads mesh positions, texture coordinates, normals, triangles, and material references on the CPU. Consumers can upload the geometry through `Mesh` or voxelize closed solids through the engine's `VoxelGrid`. Mine Flight maps the OBJ material names to aircraft finishes and supplies the prefab dimensions and power ratings.
+
 `MeshRenderer` components hold a shared mesh, a shared material, visibility, and a shadow-casting flag. `Material` owns references to its shader and optional diffuse/specular maps, plus its tint. Materials may share the same shader while keeping different surface parameters. Vertex-colored materials need no textures; shaders declaring texture samplers require both maps. `Shader` is noncopyable so sharing a material never copies an OpenGL program handle.
 
 `Transform` supplies position, rotation, and scale. With a `Parent` component, these values are local to the parent; otherwise they are world coordinates. The engine calls `collectRenderItems` to combine that hierarchy and append visible mesh entities to its render queue. Missing resources, invalid parents, and hierarchy cycles are reported. Parented lights use the same hierarchy.
@@ -367,7 +374,7 @@ The engine executes ECS collection, additional geometry sources, the standard sc
 
 ## UI and text
 
-`engine/ui` provides a CPU-side `UiCanvas`, a built-in 5x7 monospace bitmap font, and a batched GPU renderer. It supports triangles, rectangles, thick lines, outlines, circles, text measurement, and multiline ASCII text. Lowercase uses uppercase glyphs; unsupported glyphs use a question mark. This is a drawing foundation; interactive widget behavior and HUD layout are supplied by the game.
+`engine/ui` provides a CPU-side `UiCanvas`, a built-in 5x7 monospace bitmap font, and a batched GPU renderer. It supports triangles, framed rectangles, thick lines, outlines, circles, text measurement, and multiline ASCII text. `UiRect` provides hit testing and `UiClick` tracks whether a press and release belong to the same control. Games supply screen layouts, focus rules, and actions.
 
 Register a UI layer during scene setup (include `ui/ui_canvas.h` when using its methods):
 

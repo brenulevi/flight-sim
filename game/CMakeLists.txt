@@ -16,13 +16,14 @@ add_library(mine-flight-game STATIC
     editor/aircraft_editor_tools.cpp
     editor/aircraft_editor_viewport.cpp
     flight/aircraft_instance.cpp
+    flight/aircraft_bomb.cpp
     flight/aircraft_blueprint.cpp
+    flight/aircraft_modules.cpp
     flight/aircraft_analysis.cpp
     flight/aircraft_autopilot.cpp
     flight/aircraft_structure.cpp
     flight/aircraft_crush.cpp
     flight/landing_gear.cpp
-    voxel/voxel_grid.cpp
     world/world.cpp
     world/world_assets.cpp
     flight/flight_audio.cpp
@@ -52,6 +53,7 @@ target_compile_definitions(mine-flight-game PRIVATE
     MINE_FLIGHT_SHADER_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/shaders"
     MINE_FLIGHT_AUDIO_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/audio"
     MINE_FLIGHT_TEXTURE_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/textures"
+    MINE_FLIGHT_ENGINE_PREFAB_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/game/engines"
 )
 
 add_executable(mine-flight game.cpp)
@@ -70,6 +72,10 @@ foreach(texture IN ITEMS wood_0066_color_1k.jpg wood_0066_roughness_1k.jpg)
     configure_file("assets/textures/${texture}" "textures/${texture}" COPYONLY)
 endforeach()
 
+foreach(prefab IN ITEMS flat_4.obj inline_6.obj radial_9.obj v12.obj engine_finishes.mtl)
+    configure_file("assets/engines/${prefab}" "engines/${prefab}" COPYONLY)
+endforeach()
+
 foreach(clip IN ITEMS propeller.wav wind.wav gun.wav dirt_hit.wav metal_hit.wav crash.wav explosion.wav)
     configure_file("assets/audio/${clip}" "audio/${clip}" COPYONLY)
 endforeach()
@@ -78,7 +84,6 @@ endforeach()
 # loops are 10-20x slower, so keep these few files optimized (with symbols) in Debug.
 if(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG)
     mine_flight_optimize_debug_sources(
-        voxel/voxel_grid.cpp
         flight/aircraft_structure.cpp
         flight/aircraft_blueprint.cpp
         flight/aircraft_analysis.cpp

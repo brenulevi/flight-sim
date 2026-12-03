@@ -146,7 +146,7 @@ AircraftAnalysis::MassSummary AircraftAnalysis::massProperties(std::span<const D
     MassSummary result;
     for (const auto& voxel : voxels)
     {
-        const float mass = voxelInfo(voxel.voxel).mass;
+        const float mass = voxelMass(voxel.voxel);
         result.mass += mass;
         result.center += voxel.center * mass;
     }
@@ -154,7 +154,7 @@ AircraftAnalysis::MassSummary AircraftAnalysis::massProperties(std::span<const D
     result.center /= result.mass;
     for (const auto& voxel : voxels)
     {
-        const float mass = voxelInfo(voxel.voxel).mass;
+        const float mass = voxelMass(voxel.voxel);
         const auto r = voxel.center - result.center;
         result.inertia += mass * (glm::dot(r, r) * glm::mat3{1} - glm::outerProduct(r, r));
         result.inertia += glm::mat3{mass * cellSize * cellSize / 6.0f};

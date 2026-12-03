@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
-#include <utility>
 
 #include "platform/input.h"
 #include "scene/scene.h"
@@ -42,7 +41,8 @@ FlightPauseMenu::Action FlightPauseMenu::update(const SceneUpdate& frame)
     {
         open_ = !open_;
         focused_ = Action::resume;
-        hovered_ = pressed_ = Action::none;
+        hovered_ = Action::none;
+        click_.cancel();
         return open_ ? Action::none : Action::resume;
     }
     if (!open_ || frame.inputWidth <= 0 || frame.inputHeight <= 0) return Action::none;
@@ -50,8 +50,7 @@ FlightPauseMenu::Action FlightPauseMenu::update(const SceneUpdate& frame)
     const glm::vec2 size{frame.inputWidth, frame.inputHeight};
     const auto point = (glm::vec2(input.cursorPosition()) - size * 0.5f) / scaleFor(size) + panelSize * 0.5f;
     const auto hit = std::ranges::find_if(buttons, [point](const Button& button) {
-        return glm::all(glm::greaterThanEqual(point, button.position)) &&
-               glm::all(glm::lessThan(point, button.position + buttonSize));
+        return UiRect{button.position, buttonSize}.contains(point);
     });
     hovered_ = hit != buttons.end() ? hit->action : Action::none;
     if (input.key(GLFW_KEY_TAB).pressed || input.key(GLFW_KEY_UP).pressed || input.key(GLFW_KEY_DOWN).pressed)
@@ -60,15 +59,11 @@ FlightPauseMenu::Action FlightPauseMenu::update(const SceneUpdate& frame)
     const auto mouse = input.mouseButton(GLFW_MOUSE_BUTTON_LEFT);
     if (mouse.pressed)
     {
-        pressed_ = hovered_;
-        if (pressed_ != Action::none) focused_ = pressed_;
+        click_.press(hovered_);
+        if (hovered_ != Action::none) focused_ = hovered_;
     }
     Action selected = Action::none;
-    if (mouse.released)
-    {
-        const auto pressed = std::exchange(pressed_, Action::none);
-        if (pressed == hovered_) selected = pressed;
-    }
+    if (mouse.released && click_.release(hovered_)) selected = hovered_;
     if (input.key(GLFW_KEY_ENTER).pressed || input.key(GLFW_KEY_KP_ENTER).pressed)
         selected = focused_;
     if (selected == Action::resume) open_ = false;
@@ -83,8 +78,7 @@ void FlightPauseMenu::draw(UiCanvas& canvas, const RenderView& view, bool multip
     canvas.setSize(size);
     const auto origin = (size - panelSize) * 0.5f;
     canvas.rectangle({0, 0}, size, {0.025f, 0.050f, 0.075f, 0.65f});
-    canvas.rectangle(origin, panelSize, {0.18f, 0.31f, 0.35f, 1.0f});
-    canvas.rectangle(origin + glm::vec2{1}, panelSize - glm::vec2{2}, {0.035f, 0.065f, 0.09f, 1.0f});
+    canvas.framedRectangle({origin, panelSize}, {0.18f, 0.31f, 0.35f, 1.0f}, {0.035f, 0.065f, 0.09f, 1.0f});
     canvas.rectangle(origin, {panelSize.x, 2}, accent);
     canvas.text(origin + glm::vec2{24, 24}, "Pause menu", 3, ink);
     canvas.text(origin + glm::vec2{24, 58}, multiplayer ? "The multiplayer session is still running."
@@ -95,9 +89,8 @@ void FlightPauseMenu::draw(UiCanvas& canvas, const RenderView& view, bool multip
         const auto position = origin + button.position;
         const bool selected = focused_ == button.action || hovered_ == button.action;
         const auto color = button.action == Action::resume ? accent : glm::vec4{1.0f, 0.68f, 0.58f, 1.0f};
-        canvas.rectangle(position, buttonSize, selected ? color : glm::vec4{0.18f, 0.31f, 0.35f, 1.0f});
-        canvas.rectangle(position + glm::vec2{1}, buttonSize - glm::vec2{2},
-                         selected ? glm::vec4{0.09f, 0.20f, 0.24f, 1.0f} : glm::vec4{0.055f, 0.12f, 0.16f, 1.0f});
+        canvas.framedRectangle({position, buttonSize}, selected ? color : glm::vec4{0.18f, 0.31f, 0.35f, 1.0f},
+                              selected ? glm::vec4{0.09f, 0.20f, 0.24f, 1.0f} : glm::vec4{0.055f, 0.12f, 0.16f, 1.0f});
         canvas.text(position + glm::vec2{13, 14}, button.label, 2, color);
     }
 

@@ -53,6 +53,7 @@ public:
     std::optional<VoxelHit> trace(glm::vec3 start, glm::vec3 end) const;
     // A small, weapon-sized cut; independent of the large aircraft crash preset.
     std::vector<ChunkCoord> carveBullet(glm::vec3 point, glm::vec3 normal, float radius);
+    std::vector<ChunkCoord> carveBlast(glm::vec3 point, glm::vec3 normal, float radius);
     // Upper bound of solid ground in the column containing (x, z); edits only remove material.
     float solidCeiling(float x, float z) const;
     std::vector<ChunkCoord> carveCrater(const glm::vec3& point, const glm::vec3& normal, const glm::vec3& velocity);

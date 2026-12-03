@@ -30,7 +30,7 @@ struct AircraftLoadoutCapacity
 //
 // Every voxel has a block type and color (see aircraft_layout.h) and belongs to group 0
 // (the fixed airframe) or to control group k (layout().controls[k - 1]). Mounts refer to
-// lattice cells. Modules (engines, ammunition boxes, fuel tanks, the pilot) fill boxes of
+// lattice cells. Modules (engines, ammunition boxes, fuel tanks, the pilot) supply sets of
 // their own fixed voxels, which voxel edits leave alone. The physical properties are
 // derived from this data by AircraftAnalysis.
 class AircraftBlueprint
@@ -79,7 +79,7 @@ public:
     const AircraftLayout& layout() const { return layout_; }
     void setLoadout(const AircraftLoadout& loadout);
     AircraftLoadoutCapacity loadoutCapacity() const;
-    // A module needs every cell of its box free and in bounds; there is one pilot at most.
+    // A module's box must be in bounds and its occupied cells free; there is one pilot at most.
     bool canPlace(const ModuleMount& module) const;
     bool addModule(const ModuleMount& module);
     bool removeModule(std::size_t index);
@@ -96,6 +96,10 @@ public:
     bool removeWheel(std::size_t index);
     WheelMount& wheel(std::size_t index);
     std::optional<glm::vec3> wheelHub(std::size_t index) const;
+    bool canAddPylon(glm::ivec3 cell) const;
+    bool addPylon(const PylonMount& pylon);
+    bool removePylon(std::size_t index);
+    bool setPylonBomb(std::size_t index, BombType bomb);
     // Mounts must sit on fixed airframe voxels.
     bool mountable(glm::ivec3 cell) const;
     // A mount between two mirrored centerline voxels sits on the symmetry plane.

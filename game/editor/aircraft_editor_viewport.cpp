@@ -9,6 +9,7 @@
 #include "aircraft_editor_style.h"
 #include "flight/aircraft_structure.h"
 #include "flight/airplane_mesh.h"
+#include "flight/aircraft_bomb.h"
 #include "flight/landing_gear.h"
 #include "rendering/material.h"
 #include "rendering/perspective_camera.h"
@@ -102,7 +103,23 @@ void AircraftWorkshop::initializeViewport()
     VoxelGrid marker(glm::vec3{-AircraftBlueprint::cellSize / 2}, {1, 1, 1}, AircraftBlueprint::cellSize);
     marker.set({0, 0, 0}, encodeVoxel(BlockType::frame, 5));
     markerMesh_ = AirplaneMesh::uploadVoxels(marker);
+    std::array<glm::vec3, 256> previewPalette;
+    previewPalette.fill(AirplaneMesh::paintColors[5]);
+    for (std::size_t model = 0; model < moduleModels.size(); ++model)
+    {
+        if (!moduleModels[model].engineShape) continue;
+        for (std::uint8_t orientation = 0; orientation < 3; ++orientation)
+        {
+            const ModuleMount module{static_cast<std::uint8_t>(model), glm::ivec3{0}, orientation};
+            VoxelGrid grid(glm::vec3{0}, module.size(), AircraftBlueprint::cellSize);
+            module.forEachVoxel([&](glm::ivec3 cell, std::uint8_t value) { grid.set(cell, value); });
+            modulePreviews_[model][orientation] = AirplaneMesh::uploadVoxels(grid, {}, previewPalette);
+        }
+    }
     propellerMesh_ = AirplaneMesh::propeller();
+    pylonMesh_ = AirplaneMesh::pylon();
+    for (std::size_t i = 1; i < bombMeshes_.size(); ++i)
+        bombMeshes_[i] = AirplaneMesh::bomb(static_cast<BombType>(i));
     cutLayer_ = AircraftBlueprint::size.x / 2 - 1;
     rebuildMeshes();
 }
@@ -228,6 +245,22 @@ void AircraftWorkshop::submitWorkshop(RenderQueue& queue) const
     }
 
     const auto& layout = blueprint_->layout();
+    const auto submitPylon = [&](const PylonMount& pylon, const Material& material) {
+        const auto mount = blueprint_->center(pylon.cell);
+        queue.push_back({*pylonMesh_, material, glm::translate(glm::mat4{1}, mount), false});
+        if (const auto& mesh = bombMeshes_[static_cast<std::size_t>(pylon.bomb)])
+            queue.push_back({*mesh, material, glm::translate(glm::mat4{1}, mount + bombOffset), false});
+    };
+    for (const auto& pylon : layout.pylons)
+        if (!hidden(pylon.cell))
+            submitPylon(pylon, tool_ == Tool::pylon && hover_ && hover_->cell == pylon.cell ? *addMaterial_ : *material_);
+    if (tool_ == Tool::pylon && hover_ && hover_->normal.y < -0.5f && blueprint_->canAddPylon(hover_->cell))
+    {
+        submitPylon({hover_->cell}, *addMaterial_);
+        if (mirror_ && layout.pylons.size() + 1 < AircraftLayout::maxPylons)
+            if (const auto twin = mirrored(hover_->cell); twin && !hidden(*twin) && blueprint_->canAddPylon(*twin))
+                submitPylon({*twin}, *addMaterial_);
+    }
     const auto submitPropeller = [&](const PropellerMount& propeller, const Material& material) {
         const auto pose = AirplaneMesh::propellerTransform(blueprint_->mountPosition(propeller.cell), propeller);
         queue.push_back({*propellerMesh_, material, glm::translate(glm::mat4{1}, pose.position) * glm::mat4_cast(pose.rotation), false});
@@ -278,7 +311,15 @@ void AircraftWorkshop::submitWorkshop(RenderQueue& queue) const
             if (module)
             {
                 const auto size = glm::vec3(module->size());
-                const auto center = outerPoint(module->cell) + size * (AircraftBlueprint::cellSize * 0.5f);
+                const auto half = size * (AircraftBlueprint::cellSize * 0.5f);
+                const auto center = outerPoint(module->cell) + half;
+                const auto& preview = modulePreviews_[module->model][module->orientation];
+                if (preview && !module->solidEngine)
+                {
+                    const auto transform = glm::translate(glm::mat4{1}, center - 1.01f * half);
+                    queue.push_back({*preview, material, glm::scale(transform, glm::vec3{1.01f}), false});
+                    continue;
+                }
                 queue.push_back({*markerMesh_, material, glm::scale(glm::translate(glm::mat4{1}, center), size * 0.98f), false});
             }
     }
@@ -292,6 +333,17 @@ void AircraftWorkshop::drawOverlay(UiCanvas& canvas, const RenderView& view, con
         if (clip.w <= 0.03f || std::abs(clip.z) > clip.w) return std::nullopt;
         return placement.size * (glm::vec2{0.5f} + glm::vec2{0.5f, -0.5f} * glm::vec2(clip) / clip.w);
     };
+    if (mode_ == Mode::loadout)
+    {
+        const auto& pylons = blueprint_->layout().pylons;
+        for (std::size_t i = 0; i < pylons.size(); ++i)
+            if (!hidden(pylons[i].cell))
+                if (const auto point = project(blueprint_->center(pylons[i].cell) + bombOffset); point && placement.viewport.contains(*point))
+                {
+                    canvas.circle(*point, 9.0f, 1.5f, caution);
+                    canvas.text(*point - glm::vec2{2.5f, 4.0f}, format("%zu", i + 1), 1.0f, ink);
+                }
+    }
     const auto line = [&](glm::vec3 a, glm::vec3 b, float width, glm::vec4 color) {
         const auto start = project(a), end = project(b);
         if (start && end && glm::distance(*start, *end) > 0.01f) canvas.line(*start, *end, width, color);

@@ -37,7 +37,7 @@ struct MainMenuScene::Item
 
     bool contains(glm::vec2 point) const
     {
-        return glm::all(glm::greaterThanEqual(point, position)) && glm::all(glm::lessThan(point, position + size));
+        return UiRect{position, size}.contains(point);
     }
 };
 
@@ -200,17 +200,16 @@ void MainMenuScene::update(const SceneUpdate& frame)
     const auto click = input.mouseButton(GLFW_MOUSE_BUTTON_LEFT);
     if (click.pressed)
     {
-        pressed_ = hovered_;
+        click_.press(hovered_);
         if (hovered_ != Control::none) focus(hovered_);
     }
     const bool editing = focused_ == Control::address || focused_ == Control::port;
     if (editing) edit(input);
-    if (click.released)
+    if (click.released && click_.release(hovered_))
     {
-        const auto selected = std::exchange(pressed_, Control::none);
-        if (selected == hovered_ && selected != Control::none && selected != Control::address && selected != Control::port)
+        if (hovered_ != Control::none && hovered_ != Control::address && hovered_ != Control::port)
         {
-            activate(selected, frame.scenes);
+            activate(hovered_, frame.scenes);
             return;
         }
     }
@@ -257,10 +256,9 @@ void MainMenuScene::draw(UiCanvas& canvas, const RenderView& view) const
         const bool highlighted = focused || hovered_ == item.control;
         const bool field = item.control == Control::address || item.control == Control::port;
         const bool primary = item.control == Control::launch;
-        panel(item.position, item.size, highlighted ? accent : border);
-        panel(item.position + glm::vec2{1}, item.size - glm::vec2{2},
-              primary ? glm::vec4{0.14f, 0.37f, 0.35f, 1.0f} :
-              highlighted ? glm::vec4{0.09f, 0.20f, 0.24f, 1.0f} : glm::vec4{0.055f, 0.12f, 0.16f, 1.0f});
+        canvas.framedRectangle({origin + item.position, item.size}, highlighted ? accent : border,
+                              primary ? glm::vec4{0.14f, 0.37f, 0.35f, 1.0f} :
+                              highlighted ? glm::vec4{0.09f, 0.20f, 0.24f, 1.0f} : glm::vec4{0.055f, 0.12f, 0.16f, 1.0f});
         if (field)
         {
             label(item.position - glm::vec2{0, 20}, item.label, 1.35f, muted);

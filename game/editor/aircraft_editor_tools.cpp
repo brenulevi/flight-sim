@@ -26,7 +26,7 @@ void AircraftWorkshop::selectTool(Tool tool)
         if (!selectedControl_ && !blueprint_->layout().controls.empty()) selectedControl_ = 0;
         if (!selectedControl_) message_ = "ADD A CONTROL GROUP FIRST   + GROUP OR + L/R PAIR";
     }
-    if (tool == Tool::propeller || tool == Tool::wheel || tool == Tool::module)
+    if (tool == Tool::propeller || tool == Tool::wheel || tool == Tool::module || tool == Tool::pylon)
     {
         selectedModule_.reset();
         selectedPropeller_.reset();
@@ -192,6 +192,29 @@ void AircraftWorkshop::useTool(const Hover& hover, bool left, bool right, bool s
         if (added) selectedWheel_ = blueprint_->layout().wheels.size() - 1;
         finish(added, "WHEEL MOUNTED   S STEERING   [ ] STRUT LENGTH",
                full ? "AT MOST 8 WHEELS" : "WHEELS MOUNT ON FIXED VOXELS");
+        return;
+    }
+    case Tool::pylon:
+    {
+        const auto installed = std::ranges::find(layout.pylons, cell, &PylonMount::cell);
+        if (right && installed != layout.pylons.end())
+        {
+            const auto index = static_cast<std::size_t>(installed - layout.pylons.begin());
+            beginEdit();
+            finish(blueprint_->removePylon(index), "PYLON REMOVED", "");
+            return;
+        }
+        if (!left) return;
+        if (hover.normal.y >= -0.5f || !blueprint_->canAddPylon(cell))
+        {
+            message_ = layout.pylons.size() >= AircraftLayout::maxPylons ? "AT MOST 8 PYLONS" : "USE AN OPEN UNDERSIDE FACE ON A FIXED VOXEL";
+            return;
+        }
+        beginEdit();
+        const bool added = blueprint_->addPylon({cell});
+        if (added && mirror_)
+            if (const auto twin = mirrored(cell)) blueprint_->addPylon({*twin});
+        finish(added, "PYLON MOUNTED   CHOOSE BOMBS IN LOADOUT", "");
         return;
     }
     case Tool::hinge:

@@ -81,7 +81,7 @@ const std::array<float, 256>& voxelDensities()
     static const auto table = [] {
         std::array<float, 256> result{};
         for (std::size_t i = 1; i < result.size(); ++i)
-            result[i] = voxelInfo(static_cast<std::uint8_t>(i)).mass / (cellSize * cellSize * cellSize);
+            result[i] = voxelMass(static_cast<std::uint8_t>(i)) / (cellSize * cellSize * cellSize);
         return result;
     }();
     return table;
@@ -91,6 +91,14 @@ const AeroModel& AeroModel::stock()
 {
     static const AeroModel model = AircraftStructure().aeroModel();
     return model;
+}
+
+std::optional<glm::vec3> AircraftStructure::pylonPosition(std::size_t pylon) const
+{
+    const auto cell = layout_.pylons.at(pylon).cell;
+    const auto point = AircraftBlueprint::origin + (glm::vec3{cell} + 0.5f) * cellSize;
+    if (!occupied(parts_.front(), point)) return std::nullopt;
+    return point;
 }
 
 AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
@@ -134,9 +142,9 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
     }
     for (const auto& module : layout_.modules)
     {
-        const auto size = module.size();
-        modules_.push_back({frameCell(design.center(module.cell)), frameCell(design.center(module.cell + size - 1)),
-                            static_cast<std::size_t>(size.x * size.y * size.z)});
+        const auto low = frameCell(design.center(module.cell));
+        auto& part = modules_.emplace_back(ModuleDesign{low, low + module.size() - 1, {}});
+        module.forEachVoxel([&](glm::ivec3 cell, std::uint8_t) { part.cells.push_back(low + cell - module.cell); });
     }
     for (std::size_t i = 0; i < layout_.wheels.size(); ++i)
         if (const auto hub = design.wheelHub(i)) wheels_.push_back({*hub, frameCell(design.center(layout_.wheels[i].cell))});
@@ -208,13 +216,9 @@ bool AircraftStructure::propellerAttached(std::size_t propeller) const
 float AircraftStructure::moduleHealth(std::size_t module) const
 {
     const auto& design = modules_.at(module);
-    const auto type = moduleBlockType(layout_.modules[module].kind());
     std::size_t alive = 0;
-    for (int z = design.low.z; z <= design.high.z; ++z)
-        for (int y = design.low.y; y <= design.high.y; ++y)
-            for (int x = design.low.x; x <= design.high.x; ++x)
-                if (const auto material = parts_[0].get({x, y, z}); material && voxelBlock(material) == type) ++alive;
-    return design.cells ? static_cast<float>(alive) / static_cast<float>(design.cells) : 0.0f;
+    for (const auto cell : design.cells) alive += parts_[0].get(cell) != 0;
+    return design.cells.empty() ? 0.0f : static_cast<float>(alive) / static_cast<float>(design.cells.size());
 }
 
 float AircraftStructure::enginePower() const
@@ -230,7 +234,7 @@ std::optional<std::size_t> AircraftStructure::moduleAt(const AircraftVoxel& voxe
     if (voxel.part != 0 || !moduleVoxel(voxel.material)) return std::nullopt;
     const auto cell = frameCell(voxel.center);
     for (std::size_t i = 0; i < modules_.size(); ++i)
-        if (glm::all(glm::greaterThanEqual(cell, modules_[i].low)) && glm::all(glm::lessThanEqual(cell, modules_[i].high)))
+        if (layout_.modules[i].voxel(cell - modules_[i].low))
             return i;
     return std::nullopt;
 }
@@ -440,7 +444,7 @@ float AircraftStructure::mass() const
 float AircraftStructure::partMass(std::size_t part) const
 {
     float result = 0;
-    forVoxels(parts_.at(part), [&](glm::ivec3, std::uint8_t material) { result += voxelInfo(material).mass; });
+    forVoxels(parts_.at(part), [&](glm::ivec3, std::uint8_t material) { result += voxelMass(material); });
     return result;
 }
 

@@ -6,6 +6,7 @@
 
 #include "frame_trace.h"
 #include "rendering/material.h"
+#include "rendering/shader.h"
 #include "world_assets.h"
 
 World::World(entt::registry& entities, WorldMode mode, std::uint32_t seed, bool withAirfield)
@@ -155,6 +156,13 @@ void World::updateTerrainImpact(Vehicle& vehicle, float seconds)
     recordImpactEffect(WorldImpactKind::crash, *impact);
 }
 
+void World::bombImpact(glm::vec3 point, glm::vec3 normal, float radius)
+{
+    refreshTerrain(terrain_.carveBlast(point, normal, radius));
+    if (chunks_) particles_.emitBlast(point, normal, radius);
+    recordImpactEffect(WorldImpactKind::explosion, {point, normal, radius, {}});
+}
+
 void World::update(float deltaSeconds)
 {
     if (mode_ == WorldMode::client)
@@ -258,6 +266,7 @@ void World::update(float deltaSeconds)
             if (weapon.ammunition() < ammunition)
                 emitGunSound(Ballistics::muzzlePosition(vehicle.previous, weapon.definition()), entity);
         }
+        stepOrdnance();
         // Rounds lost when an ammunition box blew up, from fire or from this step's hits.
         for (auto& [entity, vehicle] : vehicles_)
         {
@@ -287,4 +296,13 @@ void World::streamTerrain(const glm::vec3& eye)
 void World::submitTerrain(RenderQueue& queue, bool wireframe) const
 {
     if (chunks_) chunks_->submit(queue, *terrainMaterial_, wireframe);
+}
+
+void World::setGroundMarker(std::optional<glm::vec3> point)
+{
+    if (!terrainMaterial_) return;
+    auto& shader = terrainMaterial_->shader();
+    shader.use();
+    shader.setFloat("groundMarkerEnabled", point.has_value() ? 1.0f : 0.0f);
+    if (point) shader.setVec3("groundMarkerCenter", *point);
 }

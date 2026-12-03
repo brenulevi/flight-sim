@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <entt/entity/registry.hpp>
@@ -102,6 +103,34 @@ namespace
                 design.addWheel({design.cellAt({-1.25f, -0.15f, -0.25f}), 0.9f, false, true}) &&
                 design.addWheel({design.cellAt({1.25f, -0.15f, -0.25f}), 0.9f, false, true}), "Could not mount the wheels");
         return design;
+    }
+
+    void pylonsAndLoadout()
+    {
+        const auto& stock = AircraftBlueprint::stock();
+        const AircraftStructure stockStructure;
+        const auto& stockPylons = stock.layout().pylons;
+        require(stockPylons.size() == 6, "Stock airplane lost its three pylon pairs");
+        for (std::size_t index = 0; index < stockPylons.size(); ++index)
+            require(stockStructure.pylonPosition(index).has_value(), "Stock pylon lacked supporting structure");
+
+        auto design = AircraftBlueprint::blank();
+        const glm::ivec3 cell{40, 30, 50};
+        require(!design.addPylon({cell}), "Pylon was mounted on an empty voxel");
+        design.setVoxel(cell, encodeVoxel(BlockType::wing, 1));
+        require(design.addPylon({cell}) && !design.addPylon({cell}), "Pylon installation did not enforce a unique anchor");
+        require(design.setPylonBomb(0, BombType::heavy), "Pylon bomb selection failed");
+        const auto snapshot = design.snapshot();
+        const auto path = std::filesystem::temp_directory_path() / "mine-flight-test-pylon-loadout.wings";
+        design.save(path);
+        const auto loaded = AircraftBlueprint::load(path);
+        std::filesystem::remove(path);
+        require(loaded.snapshot() == snapshot, "Pylon loadout did not survive saving and loading");
+        design.setVoxel(cell - glm::ivec3{0, 1, 0}, encodeVoxel(BlockType::wing, 1));
+        require(design.layout().pylons.empty(), "Covering an underside left an invalid pylon");
+        design.restore(snapshot);
+        design.setVoxel(cell, 0);
+        require(design.layout().pylons.empty(), "Erasing the anchor left an unsupported pylon");
     }
 
     void loadoutCapacityAndFuel()
@@ -414,6 +443,57 @@ namespace
         require(loaded.snapshot() == design.snapshot(), "Saving and loading changed the modules");
     }
 
+    void enginePrefabs()
+    {
+        const glm::ivec3 corner{75, 25, 65};
+        for (const auto name : {"FLAT 4", "INLINE 6", "RADIAL 9", "V12"})
+        {
+            const ModuleMount upright{model(name), corner};
+            const auto size = upright.size();
+            std::size_t occupied = 0;
+            upright.forEachVoxel([&](glm::ivec3, std::uint8_t) { ++occupied; });
+            require(occupied > 0 && occupied < static_cast<std::size_t>(size.x * size.y * size.z),
+                    "An engine prefab has no shape");
+            for (std::uint8_t orientation = 0; orientation < 3; ++orientation)
+            {
+                auto design = AircraftBlueprint::blank();
+                const ModuleMount mount{upright.model, corner, orientation};
+                require(design.addModule(mount) && design.count() == occupied, "Turning the engine changed its volume");
+                const AircraftStructure structure(&design);
+                const auto boxMass = size.x * size.y * size.z * voxelInfo(encodeVoxel(BlockType::engine, 11)).mass;
+                require(std::abs(structure.mass() - boxMass) < 0.01f,
+                        "The shaped engine lost its rated mass");
+                require(structure.moduleHealth(0) == 1 && structure.enginePower() == mount.info().value &&
+                        analyzeAircraft(design).looseVoxels == 0, "A prefab engine starts damaged or detached");
+            }
+        }
+
+        const auto path = std::filesystem::temp_directory_path() /
+            ("mine-flight-engine-shapes-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        {
+            std::ofstream file(path);
+            file << "MINEFLIGHT-AIRCRAFT 7\ncontrols 0\npropellers 1\n"
+                    "propeller 75 25 65 0 0 -1 0 0 -1 1 0 0 0\nwheels 0\nloadout 0 -1 -1\n"
+                    "modules 1\nmodule RADIAL 9| 75 25 65 0\nvoxels 0\n";
+        }
+        const auto old = AircraftBlueprint::load(path);
+        require(old.voxel(corner) && old.layout().propellers[0].cell == corner && old.count() == 600,
+                "Loading a solid engine lost its original cells or propeller");
+        old.save(path);
+        require(AircraftBlueprint::load(path).snapshot() == old.snapshot(), "Resaving changed a solid engine");
+
+        auto design = AircraftBlueprint::blank();
+        const ModuleMount radial{model("RADIAL 9"), corner};
+        const auto frame = encodeVoxel(BlockType::frame, 1);
+        require(design.setVoxel(corner, frame) && design.addModule(radial) && !design.moduleAt(corner),
+                "A corner in the open space around the radial did not accept structure");
+        design.save(path);
+        auto loaded = AircraftBlueprint::load(path);
+        std::filesystem::remove(path);
+        require(loaded.snapshot() == design.snapshot() && loaded.removeModule(0) && loaded.count() == 1 &&
+                loaded.voxel(corner) == frame, "Saving or removing the radial changed the surrounding structure");
+    }
+
     void ammunitionAndFire()
     {
         auto design = trainer();
@@ -500,12 +580,14 @@ int main()
 {
     try
     {
+        pylonsAndLoadout();
         loadoutCapacityAndFuel();
         analysis();
         flight();
         twinEngines();
         mountedRotations();
         modules();
+        enginePrefabs();
         ammunitionAndFire();
         vTail();
         std::cout << "Custom designs analyze, trim, fly, turn, and respond to engine loss\n";

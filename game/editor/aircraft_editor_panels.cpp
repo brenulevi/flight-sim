@@ -15,15 +15,10 @@ using namespace workshop;
 
 namespace
 {
-    constexpr std::array<std::pair<Tool, int>, 13> toolIcons{{
+    constexpr std::array<std::pair<Tool, int>, 14> toolIcons{{
         {Tool::place, 1}, {Tool::erase, 2}, {Tool::paint, 3}, {Tool::line, 4}, {Tool::box, 5}, {Tool::fill, 6},
         {Tool::select, 7}, {Tool::pointer, 8}, {Tool::propeller, 9}, {Tool::wheel, 10}, {Tool::assign, 11},
-        {Tool::hinge, 12}, {Tool::module, 0}}};
-}
-
-bool AircraftWorkshop::Bounds::contains(glm::vec2 point) const
-{
-    return glm::all(glm::greaterThanEqual(point, position)) && glm::all(glm::lessThan(point, position + size));
+        {Tool::hinge, 12}, {Tool::module, 0}, {Tool::pylon, 0}}};
 }
 
 AircraftWorkshop::Layout AircraftWorkshop::layout(glm::vec2 windowSize) const
@@ -324,7 +319,7 @@ void AircraftWorkshop::draw(UiCanvas& canvas, const RenderView& view) const
         const auto& layout = blueprint_->layout();
         std::string owner = group && group <= layout.controls.size() ? layout.controls[group - 1].name : "FIXED";
         if (const auto module = blueprint_->moduleAt(hover_->cell)) owner = std::string(layout.modules[*module].info().name);
-        info = format("%s  COLOR %d  %s  X%+.2f Y%+.2f Z%+.2f", std::string(voxelInfo(value).name).c_str(), voxelColor(value),
+        info = format("%s  COLOR %d  %s  X%+.2f Y%+.2f Z%+.2f", std::string(voxelInfo(value).name).c_str(), voxelPaint(value),
                       owner.c_str(), point.x, point.y, point.z);
     }
     else if (mode_ == Mode::structure)

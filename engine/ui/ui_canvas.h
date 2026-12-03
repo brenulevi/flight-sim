@@ -6,6 +6,7 @@
 #include <glm/vec4.hpp>
 #include "bitmap_font.h"
 #include "rendering/orthographic_camera.h"
+#include "ui_controls.h"
 
 struct UiVertex { glm::vec2 position; glm::vec4 color; };
 
@@ -22,6 +23,7 @@ public:
     void triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec4 color);
     void quad(glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec2 d, glm::vec4 color);
     void rectangle(glm::vec2 position, glm::vec2 size, glm::vec4 color);
+    void framedRectangle(UiRect bounds, glm::vec4 border, glm::vec4 fill, float width = 1);
     void line(glm::vec2 a, glm::vec2 b, float width, glm::vec4 color);
     void outline(std::span<const glm::vec2> points, float width, glm::vec4 color);
     void circle(glm::vec2 center, float radius, float width, glm::vec4 color, int segments = 48);

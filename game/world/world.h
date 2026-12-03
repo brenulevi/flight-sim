@@ -49,6 +49,7 @@ public:
     void update(float deltaSeconds);
     void streamTerrain(const glm::vec3& eye);
     void submitTerrain(RenderQueue& queue, bool wireframe) const;
+    void setGroundMarker(std::optional<glm::vec3> point);
     Terrain& terrain() { return terrain_; }
     const Terrain& terrain() const { return terrain_; }
     PhysicsWorld& physics() { return physics_; }
@@ -68,6 +69,8 @@ protected:
     entt::registry& entities() { return entities_; }
     WorldMode mode() const { return mode_; }
     virtual void updateControls() {}
+    virtual void stepOrdnance() {}
+    void bombImpact(glm::vec3 point, glm::vec3 normal, float radius);
 
 private:
     struct Vehicle

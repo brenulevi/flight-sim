@@ -49,7 +49,7 @@ void AircraftWorkshop::setMode(Mode mode)
     renaming_ = false;
     testing_ = false;
     selectTool(mode == Mode::structure ? Tool::place : mode == Mode::controls && blueprint_->layout().controls.empty() ? Tool::assign : Tool::pointer);
-    if (mode == Mode::loadout) message_ = "PICK THE AMMUNITION AND HOW MUCH AMMO AND FUEL TO CARRY   PARTS SET THE CAPACITY";
+    if (mode == Mode::loadout) message_ = "SET AMMO, FUEL AND BOMBS   MOUNT PYLONS IN PARTS";
     if (mode == Mode::parts && !blueprint_->layout().pilot()) message_ = "PICK A PART FROM THE LIBRARY   EVERY AIRCRAFT NEEDS A PILOT";
 }
 
@@ -319,7 +319,7 @@ AircraftWorkshop::Action AircraftWorkshop::update(const Input& input, glm::vec2 
             {
                 const auto value = blueprint_->voxel(hover_->cell);
                 if (!moduleVoxel(value)) block_ = voxelBlock(value);
-                color_ = voxelColor(value);
+                color_ = voxelPaint(value);
                 message_ = "PICKED " + std::string(voxelInfo(value).name) + " AND ITS COLOR";
             }
             else useTool(*hover_, left.pressed, right.pressed, shift);

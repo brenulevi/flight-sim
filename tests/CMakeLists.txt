@@ -3,7 +3,6 @@ add_executable(terrain-physics-tests
     "${PROJECT_SOURCE_DIR}/game/terrain/terrain.cpp"
     "${PROJECT_SOURCE_DIR}/game/terrain/terrain_lod.cpp"
     "${PROJECT_SOURCE_DIR}/game/terrain/terrain_collision.cpp"
-    "${PROJECT_SOURCE_DIR}/game/voxel/voxel_grid.cpp"
 )
 target_include_directories(terrain-physics-tests PRIVATE "${PROJECT_SOURCE_DIR}/game")
 target_link_libraries(terrain-physics-tests PRIVATE engine)

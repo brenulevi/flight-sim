@@ -76,7 +76,7 @@ namespace workshop
         const char* help;
     };
 
-    constexpr std::array<ToolInfo, 13> tools{{
+    constexpr std::array<ToolInfo, 14> tools{{
         {Tool::place, Mode::structure, GLFW_KEY_V, "PLACE", "V", "CLICK OR DRAG TO BUILD   RIGHT CLICK ERASES   ALT CLICK PICKS A BLOCK"},
         {Tool::erase, Mode::structure, GLFW_KEY_E, "ERASE", "E", "CLICK OR DRAG TO REMOVE VOXELS   PARTS ARE LEFT ALONE"},
         {Tool::paint, Mode::structure, GLFW_KEY_C, "PAINT", "C", "DRAG TO RECOLOR   SHIFT DRAG CHANGES THE BLOCK TYPE"},
@@ -87,6 +87,7 @@ namespace workshop
         {Tool::pointer, Mode::parts, GLFW_KEY_V, "SELECT", "V", "CLICK A PART TO SELECT IT   DRAG A RING TO TILT PROPELLERS AND WHEELS"},
         {Tool::propeller, Mode::parts, GLFW_KEY_N, "PROPELLER", "N", "CLICK A FACE TO MOUNT A PROPELLER   IT PULLS AWAY FROM THE FACE"},
         {Tool::wheel, Mode::parts, GLFW_KEY_W, "WHEEL", "W", "CLICK A FACE TO MOUNT A WHEEL BELOW IT   RIGHT CLICK REMOVES"},
+        {Tool::pylon, Mode::parts, GLFW_KEY_B, "PYLON", "B", "CLICK AN UNDERSIDE FACE TO MOUNT A PYLON   RIGHT CLICK REMOVES   CHOOSE BOMBS IN LOADOUT"},
         {Tool::pointer, Mode::controls, GLFW_KEY_V, "SELECT", "V", "CLICK A SURFACE TO SELECT ITS GROUP   DRAG A RING TO SET ITS NEUTRAL ANGLE"},
         {Tool::assign, Mode::controls, GLFW_KEY_G, "ASSIGN", "G", "DRAG OVER VOXELS TO ADD THEM TO THE SELECTED GROUP   RIGHT DRAG RELEASES"},
         {Tool::hinge, Mode::controls, GLFW_KEY_H, "HINGE", "H", "CLICK TWO VOXELS FOR A MANUAL HINGE   AUTO HINGE RESTORES THE FITTED ONE"},

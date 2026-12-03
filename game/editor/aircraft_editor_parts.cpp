@@ -43,7 +43,7 @@ void AircraftWorkshop::buildPartsPanel(float y)
 
 std::optional<AircraftWorkshop::Placement> AircraftWorkshop::modulePlacement(const Hover& hover, bool embed) const
 {
-    ModuleMount module{moduleModel_, glm::ivec3{0}, moduleOrientation_};
+    ModuleMount module{moduleModel_, glm::ivec3{0}, moduleOrientation_, moveOrigin_ && movingSolidEngine_};
     if (module.kind() == ModuleKind::pilot) module.orientation = 0;
     const auto size = module.size();
     const auto normal = glm::ivec3(hover.normal);
@@ -54,6 +54,16 @@ std::optional<AircraftWorkshop::Placement> AircraftWorkshop::modulePlacement(con
         {
             if (normal[axis] > 0) low[axis] = hover.cell[axis] + 1;
             if (normal[axis] < 0) low[axis] = hover.cell[axis] - size[axis];
+            if (normal[axis] == 0) continue;
+            // Seat a recessed engine face directly against the clicked voxel.
+            auto contact = size / 2;
+            contact[axis] = normal[axis] > 0 ? 0 : size[axis] - 1;
+            for (int depth = 0; depth < size[axis]; ++depth, contact[axis] += normal[axis])
+                if (module.voxel(contact))
+                {
+                    low[axis] -= depth * normal[axis];
+                    break;
+                }
         }
     const int center = blueprint_->cellAt({AircraftBlueprint::cellSize * 0.5f, 0, 0}).x;
     // Mirroring snaps a box that crosses the centerline onto it.
@@ -84,7 +94,7 @@ std::optional<AircraftWorkshop::Placement> AircraftWorkshop::modulePlacement(con
             result.blocked = true;
             continue;
         }
-        forBox(candidate->cell, high, [&](glm::ivec3 cell) {
+        candidate->forEachVoxel([&](glm::ivec3 cell, std::uint8_t) {
             const auto value = blueprint_->voxel(cell);
             if (!value) return;
             if (moduleVoxel(value) || blueprint_->group(cell)) result.blocked = true;
@@ -100,7 +110,7 @@ bool AircraftWorkshop::placeModule(const Placement& placement)
     for (const auto& module : {std::optional{placement.module}, placement.mirror})
     {
         if (!module) continue;
-        forBox(module->cell, module->cell + module->size() - 1, [&](glm::ivec3 cell) { blueprint_->setVoxel(cell, 0); });
+        module->forEachVoxel([&](glm::ivec3 cell, std::uint8_t) { blueprint_->setVoxel(cell, 0); });
         if (!blueprint_->addModule(*module)) return false;
     }
     return true;
@@ -114,6 +124,7 @@ void AircraftWorkshop::pickUpModule(std::size_t index)
     blueprint_->removeModule(index);
     moduleModel_ = module.model;
     moduleOrientation_ = module.orientation;
+    movingSolidEngine_ = module.solidEngine;
     selectedModule_.reset();
     meshesDirty_ = reportDirty_ = true;
     tool_ = Tool::module;

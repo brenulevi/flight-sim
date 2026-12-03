@@ -1,4 +1,5 @@
 #include "airplane_mesh.h"
+#include "aircraft_bomb.h"
 #include "landing_gear.h"
 
 #include <algorithm>
@@ -215,6 +216,41 @@ std::shared_ptr<const Mesh> AirplaneMesh::landingGear(float strut)
     return upload(geometry);
 }
 
+std::shared_ptr<const Mesh> AirplaneMesh::pylon()
+{
+    Geometry geometry;
+    geometry.panel({{{0.09f, -0.27f, -0.28f}, {-0.09f, -0.27f, -0.28f},
+                     {-0.09f, -0.04f, -0.28f}, {0.09f, -0.04f, -0.28f}}},
+                   {0, 0, 0.57f}, charcoal);
+    return upload(geometry);
+}
+
+std::shared_ptr<const Mesh> AirplaneMesh::bomb(BombType type)
+{
+    const auto& preset = bombPreset(type);
+    const float scale = preset.modelScale;
+    const auto body = preset.color;
+    const glm::vec3 band{0.94f, 0.74f, 0.24f};
+    const std::array sections{
+        Section{-0.57f * scale, 0.035f * scale, 0.035f * scale, 0, body},
+        Section{-0.36f * scale, 0.16f * scale, 0.16f * scale, 0, band},
+        Section{-0.29f * scale, 0.17f * scale, 0.17f * scale, 0, body},
+        Section{0.23f * scale, 0.17f * scale, 0.17f * scale, 0, body},
+        Section{0.50f * scale, 0.075f * scale, 0.075f * scale, 0, charcoal},
+    };
+    Geometry geometry;
+    fuselage(geometry, sections);
+    for (int fin = 0; fin < 4; ++fin)
+    {
+        const auto rotation = glm::angleAxis(fin * glm::half_pi<float>(), glm::vec3{0, 0, 1});
+        const auto point = [&](float x, float z) { return rotation * glm::vec3{x * scale, -0.015f, z * scale}; };
+        geometry.panel({point(0.07f, 0.27f), point(0.07f, 0.51f),
+                        point(0.22f, 0.51f), point(0.22f, 0.40f)},
+                       rotation * glm::vec3{0, 0.03f, 0}, body);
+    }
+    return upload(geometry);
+}
+
 std::array<VoxelGrid, 7> AirplaneMesh::voxelParts()
 {
     std::array<Geometry, 7> geometry{makeAirframe(), makeWing(0), makeWing(1),
@@ -236,7 +272,7 @@ const std::array<glm::vec3, 256>& AirplaneMesh::voxelColors()
         std::array<glm::vec3, 256> result{};
         for (std::size_t i = 1; i < result.size(); ++i)
         {
-            const auto paint = voxelColor(static_cast<std::uint8_t>(i));
+            const auto paint = voxelPaint(static_cast<std::uint8_t>(i));
             result[i] = paintColors[std::clamp<std::size_t>(paint, 1, paintColorCount)];
         }
         return result;

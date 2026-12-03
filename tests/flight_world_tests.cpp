@@ -8,6 +8,7 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 #include "platform/window.h"
 #include "rendering/renderer.h"
@@ -26,6 +27,7 @@
 #include "scenes/main_menu_scene.h"
 #include "scenes/scene_ids.h"
 #include "scene/scene_manager.h"
+#include "terrain/airfield.h"
 #include "ui/ui_canvas.h"
 
 namespace
@@ -33,6 +35,65 @@ namespace
     void require(bool value, const char* message)
     {
         if (!value) throw std::runtime_error(message);
+    }
+
+    void exerciseBombs(Renderer& renderer)
+    {
+        entt::registry entities;
+        FlightWorld world(entities);
+        auto& aircraft = world.aircraft();
+        world.physics().resetBody(aircraft.entity(), {{Airfield::centerX, Airfield::elevation + 28.0f, Airfield::startZ}},
+                                  {0, 0, -60}, {0, 0, 0});
+        require(world.bombsAboard() == 6 && world.selectedBomb() == BombType::light, "Stock loadout did not arm all six pylons");
+        world.cycleBomb();
+        world.cycleBomb();
+        require(world.selectedBomb() == BombType::heavy, "Bomb selection skipped the heavy preset");
+        const auto aim = world.predictBombImpact();
+        require(aim && std::abs(aim->point.y - Airfield::elevation) < 0.01f, "Bomb predictor missed the runway");
+        const auto eye = aim->point + glm::vec3{0, 30, 15};
+        PerspectiveCamera camera(glm::radians(64.0f), 1.0f, 12000.0f);
+        camera.lookAt(eye, aim->point);
+        const RenderView view{320, 240, camera.projection(320.0f / 240.0f), camera.view(), eye};
+        RenderQueue ground;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        const auto coversImpact = [&](const RenderItem& item) {
+            return item.bounds && item.bounds->minimum.x <= aim->point.x && item.bounds->maximum.x >= aim->point.x &&
+                   item.bounds->minimum.z <= aim->point.z && item.bounds->maximum.z >= aim->point.z;
+        };
+        do
+        {
+            ground.clear();
+            world.streamTerrain(eye);
+            world.submitTerrain(ground, false);
+            if (std::ranges::any_of(ground, coversImpact)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (std::chrono::steady_clock::now() < deadline);
+        require(std::ranges::any_of(ground, coversImpact), "Impact terrain did not stream in time to render the marker");
+        const auto sampleGround = [&] {
+            renderer.renderScene(ground, {}, {}, view);
+            std::array<unsigned char, 4> pixel{};
+            glReadPixels(160, 120, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+            return pixel;
+        };
+        const auto unmarked = sampleGround();
+        world.setGroundMarker(aim->point);
+        const auto marked = sampleGround();
+        require(marked[0] > unmarked[0] + 30 && marked[0] > marked[2] + 60, "The ground marker did not appear at the predicted point");
+        UiCanvas canvas;
+        FlightWeaponHud().buildBombs(canvas, view, world, &*aim);
+        require(!canvas.vertices().empty(), "The bomb HUD did not render its prediction");
+
+        std::optional<glm::vec3> blast;
+        world.setSoundSink([&](const WorldSoundEvent& event) {
+            if (event.kind == WorldSound::explosion) blast = event.position;
+        });
+        require(world.releaseBomb() && world.bombsAboard() == 5, "Bomb release did not consume one store");
+        for (int step = 0; step < 180 && !blast; ++step) world.update(1.0f / 60.0f);
+        require(blast && glm::distance(*blast, aim->point) < 0.001f, "Released bomb missed the prediction");
+        require(world.terrain().heightAt(aim->point.x, aim->point.z) < Airfield::elevation - 4.0f,
+                "Bomb impact did not excavate the runway");
+        world.resetAircraft();
+        require(world.bombsAboard() == 6 && world.selectedBomb() == BombType::light, "Restart did not restore the bomb loadout");
     }
 
     void exerciseEngineSmoke()
@@ -479,6 +540,10 @@ namespace
         require(blueprint->layout().loadout.fuelLiters == 0, "Undo did not restore the previous fuel setting");
         chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
         require(blueprint->layout().loadout == expectedLoadout, "Redo did not restore the loadout");
+        press("HEAVY", 1);
+        require(blueprint->layout().pylons.front().bomb == BombType::heavy, "The workshop did not arm the selected pylon");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(blueprint->layout().pylons.front().bomb == BombType::light, "Undo did not restore the pylon's previous bomb");
         renderer.renderScene(*scenes.active(), 800, 600);
         require(glGetError() == GL_NO_ERROR, "The Loadout tab did not render");
 
@@ -498,6 +563,7 @@ namespace
             while (std::getline(current, line))
             {
                 if (!loadout && line.starts_with("loadout ")) continue;
+                if (line.starts_with("pylons ") || line.starts_with("pylon ")) continue;
                 if (line.starts_with("modules ")) { skipModules = true; continue; }
                 if (skipModules && line.starts_with("module ")) continue;
                 skipModules = false;
@@ -622,12 +688,13 @@ namespace
         press("NEW");
         press("CONFIRM NEW");
         press("RADIAL 9");
+        const auto engineVoxels = blueprint->count();
         require(blueprint->layout().modules.size() == 1 && blueprint->layout().modules[0].kind() == ModuleKind::engine &&
-                    blueprint->count() == 600 && editor->mode() == AircraftEditorScene::Mode::structure,
+                    engineVoxels > 0 && engineVoxels < 600 && editor->mode() == AircraftEditorScene::Mode::structure,
                 "Choosing an engine did not start the design from it");
         chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
         chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
-        require(blueprint->count() == 600, "Redo did not return to the engine-only design");
+        require(blueprint->count() == engineVoxels, "Redo did not return to the engine-only design");
 
         // A wheel on the engine, tuned and tilted from the Parts tab.
         std::optional<glm::ivec3> first;
@@ -657,7 +724,7 @@ namespace
         const auto blank = AircraftBlueprint::load(blankSave.path);
         Aircraft emptyEquipment;
         AircraftStructure(&blank).updateAircraft(emptyEquipment);
-        require(blank.count() == 600 && emptyEquipment.integrity.engine == 1 && emptyEquipment.aero.engines.empty() &&
+        require(blank.count() == engineVoxels && emptyEquipment.integrity.engine == 1 && emptyEquipment.aero.engines.empty() &&
                 emptyEquipment.wheelCount == 1 && emptyEquipment.gearRotations[0] == blueprint->layout().wheels[0].rotation,
                 "The loaded design lost the wheel rotation or gained stock equipment");
     }
@@ -1325,6 +1392,7 @@ int main(int argc, char** argv)
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         Window window(960,540,"Flight world tests");
         Renderer renderer;
+        exerciseBombs(renderer);
         exerciseEngineSmoke();
         exerciseAircraftWorkshop(window, renderer);
         exerciseAircraftModules();

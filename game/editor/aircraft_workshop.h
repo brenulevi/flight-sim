@@ -13,6 +13,7 @@
 #include "flight/aircraft_blueprint.h"
 #include "aircraft_workshop_types.h"
 #include "rendering/render_queue.h"
+#include "ui/ui_controls.h"
 
 class AircraftStructure;
 class Input;
@@ -48,11 +49,7 @@ public:
     std::optional<glm::vec2> buttonCenter(std::string_view label, std::size_t nth = 0) const;
 
 private:
-    struct Bounds
-    {
-        glm::vec2 position{0}, size{0};
-        bool contains(glm::vec2 point) const;
-    };
+    using Bounds = UiRect;
     enum class Icon
     {
         none, place, erase, paint, line, box, fill, select, pointer, propeller, wheel, assign, hinge, mirror, test
@@ -236,6 +233,7 @@ private:
     std::vector<AircraftBlueprint::Snapshot> redo_;
     std::optional<AircraftBlueprint::Snapshot> pending_;
     std::optional<AircraftBlueprint::Snapshot> moveOrigin_; // Design before a module was picked up.
+    bool movingSolidEngine_ = false;
     mutable std::unique_ptr<AircraftStructure> structure_;
     mutable std::unique_ptr<AircraftReport> report_;
     mutable bool reportDirty_ = true;
@@ -245,7 +243,10 @@ private:
     std::vector<VoxelGrid> partGrids_; // As shown: the section cut removes cells.
     std::shared_ptr<const Mesh> platformGrid_;
     std::shared_ptr<const Mesh> markerMesh_;
+    std::array<std::array<std::shared_ptr<const Mesh>, 3>, moduleModels.size()> modulePreviews_;
     std::shared_ptr<const Mesh> propellerMesh_;
+    std::shared_ptr<const Mesh> pylonMesh_;
+    std::array<std::shared_ptr<const Mesh>, static_cast<std::size_t>(BombType::count)> bombMeshes_;
     mutable std::map<int, std::shared_ptr<const Mesh>> wheelMeshes_;
     std::shared_ptr<Material> material_;
     std::shared_ptr<Material> fixedMaterial_;

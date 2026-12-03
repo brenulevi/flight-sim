@@ -15,6 +15,8 @@ uniform vec3 ambientLight;
 uniform vec3 runwayBounds; // Center X, north Z, south Z
 uniform float runwayHalfWidth;
 uniform float runwayElevation;
+uniform vec3 groundMarkerCenter;
+uniform float groundMarkerEnabled;
 
 out vec4 fragmentColor;
 vec3 applyAtmosphericFog(vec3 color, vec3 eye, vec3 surface);
@@ -84,5 +86,17 @@ void main()
 {
     vec3 color = runwayHalfWidth > 0.0 ? runwayColor() : surfaceColor;
     vec3 litColor = color * materialTint * (ambientLight + directionalLight.color * sunFacing * sunVisibility());
+    if (groundMarkerEnabled > 0.5)
+    {
+        vec2 offset = worldPosition.xz - groundMarkerCenter.xz;
+        float radius = length(offset);
+        float diamond = abs(offset.x) + abs(offset.y);
+        float footprint = clamp(fwidth(radius), 0.08, 0.8);
+        float ring = 1.0 - smoothstep(0.35, 0.35 + footprint, abs(radius - 5.0));
+        float gaps = smoothstep(0.4, 0.7 + footprint, min(abs(offset.x), abs(offset.y)));
+        float center = 1.0 - smoothstep(0.65, 0.65 + footprint, diamond);
+        float height = 1.0 - smoothstep(8.0, 16.0, abs(worldPosition.y - groundMarkerCenter.y));
+        litColor = mix(litColor, vec3(1.0, 0.72, 0.16), max(center, ring * gaps) * height);
+    }
     fragmentColor = vec4(applyAtmosphericFog(litColor, cameraPosition, worldPosition), 1.0);
 }

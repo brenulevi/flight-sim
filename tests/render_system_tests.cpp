@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 #include <entt/entity/registry.hpp>
@@ -8,6 +9,7 @@
 #include "ecs/components.h"
 #include "rendering/render_system.h"
 #include "rendering/lighting.h"
+#include "rendering/obj_geometry.h"
 
 namespace
 {
@@ -61,6 +63,30 @@ namespace
         mesh.visible = true;
         rejected([&] { collectRenderItems(entities, queue); }, "Missing mesh/material resources were accepted");
     }
+
+    void objGeometry()
+    {
+        std::istringstream source{
+            "mtllib parts.mtl\n"
+            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+            "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n"
+            "usemtl casing\nf -4/1/1 -3/2/1 -2/3/1 -1/4/1 # quad\n"
+            "usemtl steel\nf 1//1 3//1 4//1\n"};
+        const auto mesh = readObj(source);
+        require(mesh.positions.size() == 4 && mesh.sections.size() == 2 &&
+                mesh.materialLibraries.size() == 1 && mesh.materialLibraries[0] == "parts.mtl",
+                "OBJ geometry lost its material references");
+        const auto& casing = mesh.sections[0].triangles;
+        require(mesh.sections[0].material == "casing" && casing.size() == 6 &&
+                casing[0].position == 0 && casing[3].position == 0 && casing[5].position == 3 &&
+                casing[5].texcoord == 3 && casing[5].normal == 0,
+                "OBJ quad triangulation lost its corner indices");
+        require(mesh.sections[1].material == "steel" && mesh.sections[1].triangles.size() == 3 &&
+                !mesh.sections[1].triangles[0].texcoord && mesh.sections[1].triangles[0].normal == 0,
+                "OBJ face without texture coordinates was decoded incorrectly");
+        std::istringstream malformed{"v 0 0 0\nf 1 1 2\n"};
+        rejected([&] { readObj(malformed); }, "Out-of-range OBJ index was accepted");
+    }
 }
 
 int main()
@@ -69,6 +95,7 @@ int main()
     {
         hierarchy();
         visibility();
+        objGeometry();
         std::cout << "Mesh hierarchy, scale, parented lights, visibility, and invalid resources passed\n";
         return EXIT_SUCCESS;
     }
