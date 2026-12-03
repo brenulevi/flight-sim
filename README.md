@@ -244,7 +244,8 @@ engine/
   assets/shaders/    Shared shadow shaders
 game/
   game.cpp           Startup settings, scene registration, and initial scene selection
-  scenes/            Flight scene and material/lighting sandbox
+  scenes/            Main menu, flight, aircraft editor, and material/lighting sandbox scenes
+  editor/            Aircraft workshop, section panels, viewport, gizmos, and editing tools
   flight/            World simulation, aircraft parts, controls, camera, crash handling, and HUD
   net/               Multiplayer protocol, replication, and dedicated server entry point
   terrain/           Generation, streaming, and terrain collision management

@@ -9,7 +9,8 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
-#include "aircraft_editor_scene.h"
+#include "aircraft_workshop_types.h"
+#include "flight/aircraft_blueprint.h"
 #include "platform/input.h"
 
 namespace workshop
@@ -17,6 +18,8 @@ namespace workshop
     constexpr glm::vec2 designSize{1100, 700};
     constexpr float topHeight = 52.0f;
     constexpr float leftWidth = 220.0f;
+    constexpr float panelX = 10.0f;
+    constexpr float panelWidth = leftWidth - 2 * panelX;
     constexpr float rightWidth = 270.0f;
     constexpr float statusHeight = 42.0f;
     constexpr float viewBarHeight = 30.0f;
@@ -65,16 +68,14 @@ namespace workshop
 
     struct ToolInfo
     {
-        AircraftEditorScene::Tool tool;
-        AircraftEditorScene::Mode mode;
+        Tool tool;
+        Mode mode;
         int key;
         const char* label;
         const char* shortcut;
         const char* help;
     };
 
-    using Tool = AircraftEditorScene::Tool;
-    using Mode = AircraftEditorScene::Mode;
     constexpr std::array<ToolInfo, 13> tools{{
         {Tool::place, Mode::structure, GLFW_KEY_V, "PLACE", "V", "CLICK OR DRAG TO BUILD   RIGHT CLICK ERASES   ALT CLICK PICKS A BLOCK"},
         {Tool::erase, Mode::structure, GLFW_KEY_E, "ERASE", "E", "CLICK OR DRAG TO REMOVE VOXELS   PARTS ARE LEFT ALONE"},

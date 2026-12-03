@@ -3,6 +3,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "flight/aircraft_blueprint.h"
 #include "net/udp_socket.h"
 #include "scene/scene_manager.h"
 #include "scenes/aircraft_editor_scene.h"

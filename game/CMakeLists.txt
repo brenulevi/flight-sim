@@ -1,12 +1,20 @@
 add_library(mine-flight-game STATIC
+    scenes/aircraft_editor_scene.cpp
     scenes/flight_pause_menu.cpp
     scenes/flight_scene.cpp
     scenes/main_menu_scene.cpp
-    scenes/aircraft_editor_scene.cpp
-    scenes/aircraft_editor_gizmos.cpp
-    scenes/aircraft_editor_panels.cpp
-    scenes/aircraft_editor_tools.cpp
     scenes/sandbox_scene.cpp
+    editor/aircraft_workshop.cpp
+    editor/aircraft_editor_controls.cpp
+    editor/aircraft_editor_gizmos.cpp
+    editor/aircraft_editor_history.cpp
+    editor/aircraft_editor_inspector.cpp
+    editor/aircraft_editor_loadout.cpp
+    editor/aircraft_editor_panels.cpp
+    editor/aircraft_editor_parts.cpp
+    editor/aircraft_editor_structure.cpp
+    editor/aircraft_editor_tools.cpp
+    editor/aircraft_editor_viewport.cpp
     flight/aircraft_instance.cpp
     flight/aircraft_blueprint.cpp
     flight/aircraft_analysis.cpp

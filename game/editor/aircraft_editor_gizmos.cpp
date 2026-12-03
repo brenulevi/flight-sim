@@ -1,4 +1,4 @@
-#include "aircraft_editor_scene.h"
+#include "aircraft_workshop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +8,7 @@
 #include "flight/aircraft_structure.h"
 #include "flight/airplane_mesh.h"
 #include "flight/landing_gear.h"
+#include "rendering/perspective_camera.h"
 #include "ui/ui_canvas.h"
 
 namespace
@@ -26,7 +27,7 @@ namespace
 }
 
 // Traces the voxels as shown: the section cut hides cells, and surfaces sit at their neutral angle.
-std::optional<VoxelHit> AircraftEditorScene::traceVoxels(glm::vec3 start, glm::vec3 end) const
+std::optional<VoxelHit> AircraftWorkshop::traceVoxels(glm::vec3 start, glm::vec3 end) const
 {
     const auto& controls = blueprint_->layout().controls;
     const bool rotated = std::ranges::any_of(controls, [](const auto& control) { return control.rotation != neutralPartRotation; });
@@ -49,7 +50,7 @@ std::optional<VoxelHit> AircraftEditorScene::traceVoxels(glm::vec3 start, glm::v
     return nearest;
 }
 
-std::optional<AircraftEditorScene::RotationTarget> AircraftEditorScene::rotationTarget() const
+std::optional<AircraftWorkshop::RotationTarget> AircraftWorkshop::rotationTarget() const
 {
     if (tool_ != Tool::pointer || testing_) return std::nullopt;
     const auto& components = blueprint_->layout();
@@ -73,19 +74,19 @@ std::optional<AircraftEditorScene::RotationTarget> AircraftEditorScene::rotation
     return std::nullopt;
 }
 
-glm::quat AircraftEditorScene::previewRotation(PartSelection part, glm::quat rotation) const
+glm::quat AircraftWorkshop::previewRotation(PartSelection part, glm::quat rotation) const
 {
     if (!rotationDrag_ || rotationDrag_->target.part != part || rotationDrag_->angle == 0) return rotation;
     const auto result = glm::normalize(glm::angleAxis(rotationDrag_->angle, axes[rotationDrag_->axis]) * rotationDrag_->target.rotation);
     return result.w < 0 ? -result : result;
 }
 
-std::optional<AircraftEditorScene::RotationGizmo> AircraftEditorScene::rotationGizmo(const Layout& placement) const
+std::optional<AircraftWorkshop::RotationGizmo> AircraftWorkshop::rotationGizmo(const Layout& placement) const
 {
     const auto target = rotationTarget();
     if (!target) return std::nullopt;
-    const auto projection = camera().projection(placement.size.x / placement.size.y);
-    const auto viewProjection = projection * camera().view();
+    const auto projection = camera_.projection(placement.size.x / placement.size.y);
+    const auto viewProjection = projection * camera_.view();
     const auto origin = viewProjection * glm::vec4{target->pivot, 1};
     if (origin.w <= 0.03f) return std::nullopt;
     RotationGizmo gizmo;
@@ -108,7 +109,7 @@ std::optional<AircraftEditorScene::RotationGizmo> AircraftEditorScene::rotationG
     return gizmo;
 }
 
-std::optional<AircraftEditorScene::RotationDrag> AircraftEditorScene::pickRotationHandle(const Layout& placement) const
+std::optional<AircraftWorkshop::RotationDrag> AircraftWorkshop::pickRotationHandle(const Layout& placement) const
 {
     const auto gizmo = rotationGizmo(placement);
     if (!gizmo) return std::nullopt;
@@ -137,10 +138,10 @@ std::optional<AircraftEditorScene::RotationDrag> AircraftEditorScene::pickRotati
     return selected;
 }
 
-std::optional<glm::vec3> AircraftEditorScene::ringRadial(const RotationTarget& target, int axis,
+std::optional<glm::vec3> AircraftWorkshop::ringRadial(const RotationTarget& target, int axis,
                                                         glm::vec2 pointer, glm::vec2 size) const
 {
-    const auto eye = camera().position();
+    const auto eye = camera_.position();
     const auto towardPivot = target.pivot - eye;
     const auto normal = axes[axis];
     const float depth = glm::dot(towardPivot, normal);
@@ -153,10 +154,10 @@ std::optional<glm::vec3> AircraftEditorScene::ringRadial(const RotationTarget& t
     return glm::normalize(radial);
 }
 
-void AircraftEditorScene::selectPart(glm::vec2 windowSize, glm::vec2 cursor)
+void AircraftWorkshop::selectPart(glm::vec2 windowSize, glm::vec2 cursor)
 {
     report();
-    const auto start = camera().position();
+    const auto start = camera_.position();
     const auto end = rayEnd(windowSize, cursor);
     const auto hit = traceVoxels(start, end);
     float fraction = hit ? hit->fraction : 1.0f;
@@ -237,7 +238,7 @@ void AircraftEditorScene::selectPart(glm::vec2 windowSize, glm::vec2 cursor)
     }
 }
 
-void AircraftEditorScene::updateRotation(bool released, bool cancel, bool snap)
+void AircraftWorkshop::updateRotation(bool released, bool cancel, bool snap)
 {
     if (cancel)
     {
@@ -274,17 +275,17 @@ void AircraftEditorScene::updateRotation(bool released, bool cancel, bool snap)
     edited();
 }
 
-std::array<glm::vec2, 3> AircraftEditorScene::viewAxisTips(const Layout& placement) const
+std::array<glm::vec2, 3> AircraftWorkshop::viewAxisTips(const Layout& placement) const
 {
     const auto center = placement.viewport.position + viewGizmoOffset;
-    const glm::mat3 view(camera().view());
+    const glm::mat3 view(camera_.view());
     std::array<glm::vec2, 3> tips;
     for (std::size_t i = 0; i < tips.size(); ++i)
         tips[i] = center + glm::vec2(view * axes[i]) * glm::vec2{31, -31};
     return tips;
 }
 
-bool AircraftEditorScene::snapViewAxis(const Layout& placement)
+bool AircraftWorkshop::snapViewAxis(const Layout& placement)
 {
     const auto tips = viewAxisTips(placement);
     const auto nearest = std::ranges::min_element(tips, {}, [&](glm::vec2 tip) { return glm::distance(tip, pointer_); });
@@ -297,7 +298,7 @@ bool AircraftEditorScene::snapViewAxis(const Layout& placement)
     return true;
 }
 
-void AircraftEditorScene::drawGizmos(UiCanvas& canvas, const Layout& placement) const
+void AircraftWorkshop::drawGizmos(UiCanvas& canvas, const Layout& placement) const
 {
     const auto center = placement.viewport.position + viewGizmoOffset;
     const auto tips = viewAxisTips(placement);
