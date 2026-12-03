@@ -18,7 +18,9 @@ public:
     Shader(Shader&& other) noexcept;
     Shader& operator=(Shader&&) = delete;
 
-    static Shader fromFiles(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath);
+    // A fragment library is appended after the main shader and shares its GLSL version.
+    static Shader fromFiles(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath,
+                            const std::filesystem::path& fragmentLibrary = {});
 
     void use() const;
     bool hasUniform(const std::string& name);

@@ -175,24 +175,37 @@ std::shared_ptr<const Mesh> AirplaneMesh::airframe() const { return airframe_; }
 std::shared_ptr<const Mesh> AirplaneMesh::wing(std::size_t index) const { return wings_.at(index); }
 std::shared_ptr<const Mesh> AirplaneMesh::surface(std::size_t index) const { return surfaces_.at(index); }
 
-std::shared_ptr<const Mesh> AirplaneMesh::engine(EngineKind kind)
+static Geometry makeEngineHousing(EngineKind kind)
 {
     Geometry geometry;
+    constexpr glm::vec3 metal{0.53f, 0.58f, 0.61f};
     if (kind == EngineKind::jet)
     {
-        constexpr glm::vec3 metal{0.53f, 0.58f, 0.61f};
         const std::array duct{Section{-1.0f, 0.22f, 0.22f, 0, charcoal}, Section{-0.78f, 0.33f, 0.33f, 0, metal},
                               Section{-0.20f, 0.33f, 0.33f, 0, metal}, Section{0.0f, 0.23f, 0.23f, 0, charcoal}};
         fuselage(geometry, duct);
     }
     else
     {
-        const std::array spinner{Section{-0.42f, 0.025f, 0.025f, 0, ivory},
-                                 Section{-0.28f, 0.17f, 0.17f, 0, red},
-                                 Section{0.0f, 0.17f, 0.17f, 0, charcoal}};
+        const std::array casing{Section{-0.62f, 0.16f, 0.16f, 0, charcoal}, Section{-0.54f, 0.33f, 0.30f, 0, ivory},
+                                Section{-0.43f, 0.37f, 0.33f, 0, ivory}, Section{-0.38f, 0.36f, 0.32f, 0, red},
+                                Section{-0.11f, 0.31f, 0.29f, 0, metal}, Section{0, 0.24f, 0.23f, 0, charcoal}};
+        fuselage(geometry, casing);
+    }
+    return geometry;
+}
+
+std::shared_ptr<const Mesh> AirplaneMesh::engine(EngineKind kind)
+{
+    auto geometry = makeEngineHousing(kind);
+    if (kind == EngineKind::propeller)
+    {
+        const std::array spinner{Section{-0.90f, 0.025f, 0.025f, 0, ivory},
+                                 Section{-0.75f, 0.155f, 0.155f, 0, red},
+                                 Section{-0.61f, 0.125f, 0.125f, 0, charcoal}};
         fuselage(geometry, spinner);
-        constexpr std::array blade{glm::vec3{0.08f, -0.075f, -0.27f}, glm::vec3{0.83f, -0.02f, -0.27f},
-                                   glm::vec3{0.90f, 0.075f, -0.27f}, glm::vec3{0.08f, 0.095f, -0.27f}};
+        constexpr std::array blade{glm::vec3{0.08f, -0.075f, -0.74f}, glm::vec3{0.83f, -0.02f, -0.74f},
+                                   glm::vec3{0.90f, 0.075f, -0.74f}, glm::vec3{0.08f, 0.095f, -0.74f}};
         geometry.panel(blade, {0, 0, 0.035f}, charcoal);
         auto opposite = blade;
         for (auto& point : opposite) point *= glm::vec3{-1, -1, 1};
@@ -201,10 +214,17 @@ std::shared_ptr<const Mesh> AirplaneMesh::engine(EngineKind kind)
     return upload(geometry);
 }
 
-Transform AirplaneMesh::engineTransform(glm::vec3 mount, glm::vec3 mountNormal)
+const VoxelGrid& AirplaneMesh::engineHousingVoxels(EngineKind kind)
 {
-    const auto up = std::abs(mountNormal.y) > 0.9f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
-    return {mount + mountNormal * (voxelSize * 0.5f), glm::quatLookAtRH(mountNormal, up)};
+    static const auto propeller = VoxelGrid::voxelize(makeEngineHousing(EngineKind::propeller), 0.025f, {});
+    static const auto jet = VoxelGrid::voxelize(makeEngineHousing(EngineKind::jet), 0.025f, {});
+    return kind == EngineKind::jet ? jet : propeller;
+}
+
+Transform AirplaneMesh::engineTransform(glm::vec3 mount, const EngineMount& engine)
+{
+    const auto up = std::abs(engine.normal.y) > 0.9f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
+    return {mount + engine.normal * (voxelSize * 0.5f), engine.rotation * glm::quatLookAtRH(engine.normal, up)};
 }
 
 std::shared_ptr<const Mesh> AirplaneMesh::landingGear(float strut)
@@ -218,19 +238,20 @@ std::shared_ptr<const Mesh> AirplaneMesh::landingGear(float strut)
     constexpr glm::vec3 rubber{0.07f, 0.075f, 0.08f};
     constexpr glm::vec3 metal{0.48f, 0.50f, 0.51f};
     constexpr float radius = LandingGear::tireRadius;
+    constexpr float width = LandingGear::tireHalfWidth;
     const auto point = [](float side, float r, int i) {
         const float angle = glm::two_pi<float>() * i / sides;
         return glm::vec3{side, r * std::cos(angle), r * std::sin(angle)};
     };
     for (int i = 0; i < sides; ++i)
     {
-        const auto left = point(-0.11f, radius, i);
-        const auto nextLeft = point(-0.11f, radius, i + 1);
-        const auto right = point(0.11f, radius, i);
-        const auto nextRight = point(0.11f, radius, i + 1);
+        const auto left = point(-width, radius, i);
+        const auto nextLeft = point(-width, radius, i + 1);
+        const auto right = point(width, radius, i);
+        const auto nextRight = point(width, radius, i + 1);
         geometry.face(std::array{left, nextLeft, nextRight, right}, rubber);
-        geometry.face(std::array{glm::vec3{-0.11f, 0, 0}, nextLeft, left}, rubber);
-        geometry.face(std::array{glm::vec3{0.11f, 0, 0}, right, nextRight}, rubber);
+        geometry.face(std::array{glm::vec3{-width, 0, 0}, nextLeft, left}, rubber);
+        geometry.face(std::array{glm::vec3{width, 0, 0}, right, nextRight}, rubber);
         geometry.face(std::array{glm::vec3{-0.112f, 0, 0}, point(-0.112f, 0.13f, i + 1), point(-0.112f, 0.13f, i)}, metal);
         geometry.face(std::array{glm::vec3{0.112f, 0, 0}, point(0.112f, 0.13f, i), point(0.112f, 0.13f, i + 1)}, metal);
     }

@@ -189,6 +189,36 @@ namespace
         }
     }
 
+    void debrisInheritsAircraftMotion()
+    {
+        const std::array<AircraftVoxel,2> voxels{{{{2,0,0},1,0},{{-2,0,0},1,0}}};
+        const auto rotation=glm::angleAxis(glm::half_pi<float>(),glm::vec3{0,1,0});
+        BodyState body{{{66,100,66},rotation},{0,0,0},{0,0,0},{1,0,0}};
+        const StaticImpact impact{{66,98,66},{0,1,0},40,{45,-40,-90}};
+        AircraftDebris debris;
+        debris.emit(voxels,body,impact,{},{});
+        const std::array scatter{debris.system()->particles()[0].velocity,debris.system()->particles()[1].velocity};
+
+        body.linearVelocity={45,-40,-90};
+        body.angularVelocity={2,1,0};
+        const std::array expected{glm::vec3{44,-38,-90},glm::vec3{48,-46,-90}};
+        debris.clear();
+        debris.emit(voxels,body,impact,{},{});
+        for (std::size_t i=0; i<voxels.size(); ++i)
+            require(glm::distance(debris.system()->particles()[i].velocity-scatter[i],expected[i])<1e-4f,
+                    "Airborne debris did not inherit aircraft translation and spin");
+
+        debris.clear();
+        debris.emit(voxels,body,impact,{},{},true);
+        for (std::size_t i=0; i<voxels.size(); ++i)
+        {
+            const auto& particle=debris.system()->particles()[i];
+            const glm::vec3 rebound{expected[i].x,-expected[i].y*particle.collision.restitution,expected[i].z};
+            require(glm::distance(particle.velocity-scatter[i],rebound)<1e-4f,
+                    "Crash debris did not carry motion along the terrain and bounce away from it");
+        }
+    }
+
     void fatalDestruction()
     {
         AircraftStructure structure;
@@ -204,7 +234,7 @@ namespace
         const BodyState body{{{66,ground+2,66}},{0,-160,0},{0,0,0}};
         const StaticImpact impact{{66,ground,66},{0,1,0},160,{0,-160,0}};
         const std::vector<glm::quat> rotations(structure.partCount(),glm::quat{1,0,0,0});
-        debris.emit(voxels,body,impact,rotations,structure.pivots());
+        debris.emit(voxels,body,impact,rotations,structure.pivots(),true);
         require(debris.system()->particles().size()==total,"Fatal debris did not represent every source voxel");
         for (const auto& p : debris.system()->particles())
             require(p.shape==ParticleShape::Voxel && p.velocity.y>0 && std::abs(p.radius-0.05f)<1e-5f,"Fatal voxel debris has the wrong size, shape, or launch velocity");
@@ -213,7 +243,7 @@ namespace
         debris.clear();
         require(debris.system()->particles().empty(),"Reset retained voxel debris");
         // Lifecycle and bounded overflow use the same path as the full burst.
-        debris.emit(std::span(voxels).first(8),body,impact,rotations,structure.pivots());
+        debris.emit(std::span(voxels).first(8),body,impact,rotations,structure.pivots(),true);
         for (int i=0; i<540; ++i) debris.step(1.0f/60,terrain);
         require(debris.system()->particles().empty(),"Fatal voxel debris failed to expire");
         structure.reset();
@@ -235,6 +265,7 @@ namespace
         auto& first = world.addPeerAircraft(1);
         auto& second = world.addPeerAircraft(2);
         const auto intact = first.structure().count();
+        const auto loadedMass = first.state().currentMass;
         const auto reverse = glm::angleAxis(glm::pi<float>(), glm::vec3{0,1,0});
         const auto collide = [&](float speed) {
             world.resetPeerAircraft(1);
@@ -272,8 +303,10 @@ namespace
         const auto hard = collide(125.0f);
         require(hard[0] > moderate[0] && hard[1] > moderate[1],
                 "Higher contact energy did not remove more voxels from both aircraft");
-        require(first.state().currentMass < Aircraft::mass && second.state().currentMass < Aircraft::mass,
+        require(first.state().currentMass < loadedMass && second.state().currentMass < loadedMass,
                 "Collision damage did not update both aircraft masses");
+        require(first.state().leakingEngines == 0 && second.state().leakingEngines == 0,
+                "An aircraft collision started a projectile fuel leak");
 
         world.resetPeerAircraft(1);
         world.resetPeerAircraft(2);
@@ -309,7 +342,8 @@ int main()
 {
     try
     {
-        meshingAndConnectivity(); progressiveDamage(); aerodynamicConsequences(); shapeReplacement(); physicalWingtipContact(); sustainedFlight(); fatalDestruction(); aircraftCollisions(); boundedCatchUp();
+        meshingAndConnectivity(); progressiveDamage(); aerodynamicConsequences(); shapeReplacement(); physicalWingtipContact(); sustainedFlight();
+        debrisInheritsAircraftMotion(); fatalDestruction(); aircraftCollisions(); boundedCatchUp();
         std::cout<<"Voxel meshing, structural damage, flight consequences, and mass updates passed\n";
         return EXIT_SUCCESS;
     }

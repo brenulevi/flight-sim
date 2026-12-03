@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <glm/geometric.hpp>
+#include "aircraft_blueprint.h"
 #include "aircraft_weapon.h"
 #include "rendering/material.h"
 #include "world/world_assets.h"
@@ -15,11 +16,20 @@ FlightWorld::FlightWorld(entt::registry& entities, WorldMode mode, bool runwaySt
 {
     if (mode == WorldMode::dedicated) return;
 
+    const auto* design = mode == WorldMode::offline ? blueprint : nullptr;
     auto instance = std::make_unique<AircraftInstance>(entities, physics(), terrain(), material_,
-                                                       mode != WorldMode::client, runwayStart,
-                                                       mode == WorldMode::offline ? blueprint : nullptr);
+                                                       mode != WorldMode::client, runwayStart, design);
     aircraft_ = instance.get();
-    addVehicle(std::move(instance), aircraftWeapon);
+    auto weapon = aircraftWeapon;
+    if (design)
+    {
+        const auto& loadout = design->layout().loadout;
+        const auto capacity = design->loadoutCapacity();
+        weapon = aircraftAmmoPresets.at(static_cast<std::size_t>(loadout.ammo)).weapon;
+        weapon.carriedRounds = capacity.loadedRounds(loadout);
+        weapon.ammunition = std::min(weapon.ammunition, *weapon.carriedRounds);
+    }
+    addVehicle(std::move(instance), weapon);
     if (mode != WorldMode::offline)
     {
         entities.emplace<PlayerAircraft>(aircraft().entity());

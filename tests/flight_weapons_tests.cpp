@@ -158,6 +158,31 @@ namespace
         require(!gun.reloadProgress() && gun.ammunition() == 3, "Crashed aircraft continued reloading");
     }
 
+    void finiteAmmunition()
+    {
+        auto definition = aircraftWeapon;
+        definition.ammunition = 4;
+        definition.carriedRounds = 5;
+        ProjectileWeapon gun(definition, false);
+        const auto step = [&](float seconds) {
+            gun.step(seconds, BodyState{}, entt::null, true,
+                     [](glm::vec3, glm::vec3, entt::entity) { return std::nullopt; },
+                     [](const ProjectileHit&, glm::vec3, const WeaponDefinition&) {});
+        };
+        require(gun.ammunition() == 4 && gun.reserveRounds() == 1, "Starting load did not split into magazine and reserve");
+        gun.setTrigger(true);
+        step(0.1f);
+        step(0.1f);
+        gun.setTrigger(false);
+        gun.requestReload();
+        step(ProjectileWeapon::reloadSeconds);
+        require(gun.ammunition() == 3 && gun.reserveRounds() == 0, "Reload did not keep loaded rounds or exceeded the reserve");
+        gun.requestReload();
+        require(!gun.reloadProgress(), "An empty reserve started another reload");
+        gun.reset();
+        require(gun.ammunition() == 4 && gun.reserveRounds() == 1, "Restart did not restore the finite ammunition load");
+    }
+
     class BoxVehicle final : public VehicleInstance
     {
     public:
@@ -259,7 +284,7 @@ int main()
 {
     try
     {
-        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); registeredVehicleWeapons(); aimingHud();
+        dropAndLead(); sweptVoxelsAndTerrain(); gunSimulation(); gunReload(); finiteAmmunition(); registeredVehicleWeapons(); aimingHud();
         std::cout<<"Ballistic drop, moving intercept, voxel sweeps, terrain cuts, cadence, ammo, and aiming HUD passed\n";
         return EXIT_SUCCESS;
     }

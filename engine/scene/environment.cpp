@@ -14,4 +14,10 @@ void SceneEnvironment::validate() const
     {
         throw std::invalid_argument("Fog requires finite distances with 0 <= start < end");
     }
+    if (fog.enabled && fog.height &&
+        (!std::isfinite(fog.height->baseHeight) || !std::isfinite(fog.height->scaleHeight) ||
+         fog.height->scaleHeight <= 0.0f || !std::isfinite(fog.height->density) || fog.height->density < 0.0f))
+    {
+        throw std::invalid_argument("Height fog requires a finite base height, positive scale height, and nonnegative density");
+    }
 }

@@ -4,11 +4,8 @@ uniform float gridSize;
 uniform vec3 lineColor;
 uniform vec3 gridColor;
 uniform vec3 cameraPosition;
-uniform bool fogEnabled;
-uniform vec3 fogColor;
-uniform float fogStart;
-uniform float fogEnd;
 out vec4 fragmentColor;
+vec3 applyAtmosphericFog(vec3 color, vec3 eye, vec3 surface);
 void main()
 {
     vec3 color = lineColor;
@@ -17,6 +14,5 @@ void main()
         vec2 edge = abs(worldPosition.xz - round(worldPosition.xz / gridSize) * gridSize);
         if (min(edge.x, edge.y) < 0.02) color = gridColor;
     }
-    float fog = fogEnabled ? smoothstep(fogStart, fogEnd, length(worldPosition.xz - cameraPosition.xz)) : 0.0;
-    fragmentColor = vec4(mix(color, fogColor, fog), 1.0);
+    fragmentColor = vec4(applyAtmosphericFog(color, cameraPosition, worldPosition), 1.0);
 }

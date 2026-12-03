@@ -17,6 +17,7 @@
 #include "frame_trace.h"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 #include <stdexcept>
 #include <utility>
@@ -118,7 +119,7 @@ namespace
                 throw std::invalid_argument("Invalid compound box");
             auto shape = new JPH::BoxShape(toVector(box.halfExtents), std::min(0.01f, glm::min(box.halfExtents.x, glm::min(box.halfExtents.y,box.halfExtents.z))));
             shape->SetDensity(box.density);
-            compound.AddShape(toVector(box.center), JPH::Quat::sIdentity(), shape);
+            compound.AddShape(toVector(box.center), toRotation(box.rotation), shape);
         }
         const auto result = compound.Create();
         if (result.HasError()) throw std::runtime_error(result.GetError().c_str());
@@ -386,6 +387,14 @@ void PhysicsWorld::replaceCompound(entt::entity entity, std::span<const BoxColli
     }
     const auto shift = previous.transform.rotation * (fromVector(shape->GetCenterOfMass()) - previous.centerOfMass);
     resetBody(entity, previous.transform, previous.linearVelocity + glm::cross(previous.angularVelocity, shift), previous.angularVelocity);
+}
+
+void PhysicsWorld::setBodyMass(entt::entity entity, float mass)
+{
+    if (!(mass > 0.0f) || !std::isfinite(mass)) throw std::invalid_argument("Body mass must be finite and positive");
+    const auto id = impl_->registry.get<PhysicsBody>(entity).id;
+    JPH::BodyLockWrite lock(impl_->system.GetBodyLockInterface(), id);
+    lock.GetBody().GetMotionProperties()->ScaleToMass(mass);
 }
 
 void PhysicsWorld::detachBody(entt::entity entity)

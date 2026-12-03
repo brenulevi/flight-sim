@@ -16,6 +16,7 @@ struct WeaponDefinition
     int ammunition = 0;
     glm::vec3 muzzleOffset{0.0f};
     glm::vec3 muzzleDirection{0, 0, -1}; // Unit vector in vehicle space.
+    std::optional<int> carriedRounds; // Total aboard including the loaded rounds, if limited.
 };
 
 namespace Ballistics

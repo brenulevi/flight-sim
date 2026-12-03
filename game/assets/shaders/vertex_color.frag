@@ -8,19 +8,16 @@ flat in float upFacing;
 
 uniform sampler2D directionalShadowMap;
 uniform vec3 cameraPosition;
-uniform vec3 fogColor;
-uniform bool fogEnabled;
 struct DirectionalLight { vec3 direction; vec3 color; };
 uniform DirectionalLight directionalLight;
 uniform vec3 materialTint;
 uniform vec3 ambientLight;
-uniform float fogStart;
-uniform float fogEnd;
 uniform vec3 runwayBounds; // Center X, north Z, south Z
 uniform float runwayHalfWidth;
 uniform float runwayElevation;
 
 out vec4 fragmentColor;
+vec3 applyAtmosphericFog(vec3 color, vec3 eye, vec3 surface);
 
 float sunVisibility()
 {
@@ -42,27 +39,50 @@ float sunVisibility()
     return mix(visible / 9.0, 1.0, smoothstep(0.80, 1.0, edge));
 }
 
+float stripeCoverage(float center, float footprint, float start, float end)
+{
+    float low = max(start, center - 0.5 * footprint);
+    float high = min(end, center + 0.5 * footprint);
+    return max(high - low, 0.0) / footprint;
+}
+
+float dashIntegral(float z)
+{
+    // Integrate the repeating 16 m painted and 16 m unpainted intervals.
+    return floor(z / 32.0) * 16.0 + min(mod(z, 32.0), 16.0);
+}
+
 vec3 runwayColor()
 {
-    float across = abs(worldPosition.x - runwayBounds.x);
+    // Derivatives are taken before testing the runway bounds and surface normal.
+    vec2 footprint = max(fwidth(worldPosition.xz), vec2(0.0001));
+    float x = worldPosition.x - runwayBounds.x;
     float fromNorth = worldPosition.z - runwayBounds.y;
     float fromSouth = runwayBounds.z - worldPosition.z;
-    if (across >= runwayHalfWidth || fromNorth <= 0.0 || fromSouth <= 0.0 ||
+    if (abs(x) >= runwayHalfWidth || fromNorth <= 0.0 || fromSouth <= 0.0 ||
         upFacing < 0.99 || abs(worldPosition.y - runwayElevation) > 0.015)
         return surfaceColor;
 
-    float fromEnd = min(fromNorth, fromSouth);
-    bool threshold = fromEnd >= 12.0 && fromEnd < 16.0 && across < runwayHalfWidth - 4.0;
-    bool centerDash = fromEnd >= 32.0 && mod(fromNorth, 32.0) < 16.0 && across < 0.45;
-    bool edgeLine = abs(across - (runwayHalfWidth - 2.0)) < 0.45;
-    return threshold || centerDash || edgeLine ? vec3(0.88, 0.87, 0.80) : vec3(0.22, 0.23, 0.24);
+    float thresholdWidth = runwayHalfWidth - 4.0;
+    float threshold = stripeCoverage(x, footprint.x, -thresholdWidth, thresholdWidth) *
+        (stripeCoverage(fromNorth, footprint.y, 12.0, 16.0) + stripeCoverage(fromSouth, footprint.y, 12.0, 16.0));
+
+    float lastDash = runwayBounds.z - runwayBounds.y - 32.0;
+    float dashStart = clamp(fromNorth - 0.5 * footprint.y, 32.0, lastDash);
+    float dashEnd = clamp(fromNorth + 0.5 * footprint.y, 32.0, lastDash);
+    float centerDash = stripeCoverage(x, footprint.x, -0.45, 0.45) *
+        (dashIntegral(dashEnd) - dashIntegral(dashStart)) / footprint.y;
+
+    float edge = runwayHalfWidth - 2.0;
+    float edgeLines = stripeCoverage(x, footprint.x, edge - 0.45, edge + 0.45) +
+        stripeCoverage(x, footprint.x, -edge - 0.45, -edge + 0.45);
+    float paint = clamp(threshold + centerDash + edgeLines, 0.0, 1.0);
+    return mix(vec3(0.22, 0.23, 0.24), vec3(0.88, 0.87, 0.80), paint);
 }
 
 void main()
 {
-    float distanceToCamera = length(worldPosition.xz - cameraPosition.xz);
-    float fog = fogEnabled ? smoothstep(fogStart, fogEnd, distanceToCamera) : 0.0;
     vec3 color = runwayHalfWidth > 0.0 ? runwayColor() : surfaceColor;
     vec3 litColor = color * materialTint * (ambientLight + directionalLight.color * sunFacing * sunVisibility());
-    fragmentColor = vec4(mix(litColor, fogColor, fog), 1.0);
+    fragmentColor = vec4(applyAtmosphericFog(litColor, cameraPosition, worldPosition), 1.0);
 }

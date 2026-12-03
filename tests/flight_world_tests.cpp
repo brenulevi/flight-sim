@@ -6,6 +6,7 @@
 #include <iostream>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 
 #include "platform/window.h"
@@ -74,6 +75,21 @@ namespace
         require(light.count > 0 && heavy.count > light.count && heavy.darkest < light.darkest,
                 "Engine smoke did not become denser and darker with damage");
 
+        const auto fuelDrops = [&] {
+            int count = 0;
+            for (const auto entity : entities.view<const ParticleEmitter>())
+                for (const auto& drop : entities.get<const ParticleEmitter>(entity).system->particles())
+                    if (drop.shape == ParticleShape::Disc && drop.color.b > drop.color.r && drop.position.x < 50)
+                        ++count;
+            return count;
+        };
+        player.state().leakingEngines = 1;
+        fly(-60);
+        require(fuelDrops() > 0, "A leaking engine did not emit fuel droplets");
+        player.state().fuelLiters = 0;
+        world.update(1.1f);
+        require(fuelDrops() == 0, "An empty tank kept emitting fuel droplets");
+
         player.resetReplica();
         require(cloudStats(false).count == 0, "Aircraft reset kept its engine smoke");
         peer.state().obliterated = true;
@@ -138,11 +154,12 @@ namespace
             key(handle, held, 0, GLFW_RELEASE, 0);
             frame();
         };
-        const auto workshopItems = [&] {
+        const auto workshopQueue = [&] {
             RenderQueue queue;
             for (const auto& submit : scenes.active()->renderSources()) submit(queue);
-            return queue.size();
+            return queue;
         };
+        const auto workshopItems = [&] { return workshopQueue().size(); };
         const auto click = [&](glm::vec2 where, int code) {
             cursor(handle, where.x, where.y);
             frame();
@@ -159,6 +176,10 @@ namespace
         auto& camera = scenes.active()->camera();
         const auto initialEye = camera.position();
         require(workshopItems() >= 5, "Workshop did not start with 3D aircraft geometry");
+        const auto axisTip = glm::vec2{206 + 57, 52 + 62} + glm::vec2(glm::mat3(camera.view()) * glm::vec3{1, 0, 0}) * glm::vec2{31, -31};
+        click(ui(axisTip.x, axisTip.y), GLFW_MOUSE_BUTTON_LEFT);
+        require(glm::normalize(camera.position() - glm::vec3{0, 0, -0.3f}).x > 0.999f, "The XYZ view guide did not snap to the X axis");
+        tap(GLFW_KEY_HOME);
         cursor(handle, 400, 290);
         frame();
         button(handle, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, 0);
@@ -202,6 +223,118 @@ namespace
         require(anchor.has_value(), "No visible wingtip face found");
         const auto cell = *anchor + outward;
         const auto mirrorCell = blueprint->cellAt(blueprint->center(cell) * glm::vec3{-1, 1, 1});
+
+        cursor(handle, 20, 300);
+        frame();
+        tap(GLFW_KEY_N);
+        const auto beforePreview = workshopItems();
+        const auto installedEngines = blueprint->layout().engines.size();
+        cursor(handle, pixel.x, pixel.y);
+        frame();
+        const auto propeller = workshopQueue();
+        require(propeller.size() == beforePreview + 1 && blueprint->layout().engines.size() == installedEngines,
+                "Hovering a mount face did not preview the engine assembly before installation");
+        tap(GLFW_KEY_J);
+        const auto jet = workshopQueue();
+        require(jet.size() == propeller.size() && &jet.back().mesh != &propeller.back().mesh &&
+                jet.back().model == propeller.back().model, "Switching engine type did not update the preview at the same mount");
+        renderer.renderScene(*scenes.active(), 800, 600);
+        require(glGetError() == GL_NO_ERROR, "The workshop engine preview did not render");
+        click(pixel, GLFW_MOUSE_BUTTON_LEFT);
+        const auto placed = workshopQueue();
+        const auto& mounts = blueprint->layout().engines;
+        require(mounts.size() == installedEngines + 1 && mounts.back().cell == *anchor &&
+                mounts.back().normal == glm::vec3(outward) && mounts.back().kind == EngineKind::jet &&
+                placed.size() == jet.size() && std::ranges::any_of(placed, [&](const auto& item) {
+                    return &item.mesh == &jet.back().mesh && item.model == jet.back().model;
+                }), "Installed engine type and pose did not match the workshop preview");
+
+        const auto dragRing = [&](glm::vec3 pivot, int chosenAxis, bool cancel = false) {
+            const auto& viewCamera = scenes.active()->camera();
+            const auto projection = viewCamera.projection(800.0f / 600.0f);
+            const auto clip = projection * viewCamera.view() * glm::vec4{pivot, 1};
+            const float radius = 2.0f * 66.0f * (800.0f / 1100.0f) * clip.w / (600.0f * projection[1][1]);
+            std::array<std::array<glm::vec2, 64>, 3> rings;
+            for (int axis = 0; axis < 3; ++axis)
+                for (int i = 0; i < 64; ++i)
+                {
+                    const float angle = glm::two_pi<float>() * i / 64;
+                    glm::vec3 offset{0};
+                    offset[(axis + 1) % 3] = radius * std::cos(angle);
+                    offset[(axis + 2) % 3] = radius * std::sin(angle);
+                    rings[axis][i] = project(pivot + offset);
+                }
+            glm::vec2 handlePoint{0}, dragTo{0};
+            float best = 0;
+            const auto& ring = rings[chosenAxis];
+            for (int i = 0; i < 64; ++i)
+            {
+                const auto point = ring[i];
+                if (point.x < 155 || point.x > 592 || point.y < 48 || point.y > 554) continue;
+                float distance = 100;
+                for (const int axis : {(chosenAxis + 1) % 3, (chosenAxis + 2) % 3})
+                    for (const auto other : rings[axis]) distance = std::min(distance, glm::distance(other, point));
+                const auto tangent = ring[(i + 1) % 64] - ring[(i + 63) % 64];
+                if (distance <= best || glm::length(tangent) < 4) continue;
+                best = distance;
+                handlePoint = point;
+                dragTo = point + glm::normalize(tangent) * 32.0f;
+            }
+            require(best > 10, "No visible rotation handle was found");
+            cursor(handle, handlePoint.x, handlePoint.y);
+            frame();
+            button(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+            frame();
+            cursor(handle, dragTo.x, dragTo.y);
+            frame();
+            renderer.renderScene(*scenes.active(), 800, 600);
+            require(glGetError() == GL_NO_ERROR, "The rotation gizmo did not render during a drag");
+            if (cancel) tap(GLFW_KEY_ESCAPE);
+            button(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+            frame();
+        };
+        tap(GLFW_KEY_Q);
+        const auto pivot = AirplaneMesh::engineTransform(blueprint->mountPosition(mounts.back().cell), mounts.back()).position;
+        const auto undoBeforeRotation = editor->undoDepth();
+        dragRing(pivot, 1, true);
+        require(mounts.back().rotation == neutralPartRotation && editor->undoDepth() == undoBeforeRotation,
+                "Canceling a rotation changed the design or its undo history");
+        key(handle, GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, 0);
+        dragRing(pivot, 1);
+        key(handle, GLFW_KEY_LEFT_SHIFT, 0, GLFW_RELEASE, 0);
+        frame();
+        const auto rotated = mounts.back().rotation;
+        const auto steps = glm::degrees(glm::angle(rotated)) / 15.0f;
+        require(std::abs(rotated.y) > 0.05f && std::abs(rotated.x) + std::abs(rotated.z) < 0.001f &&
+                    std::abs(steps - std::round(steps)) < 0.001f && editor->undoDepth() == undoBeforeRotation + 1,
+                "Dragging the Y ring did not snap the engine rotation or record a single undo step");
+        TemporaryBlueprint rotatedSave;
+        blueprint->save(rotatedSave.path);
+        require(AircraftBlueprint::load(rotatedSave.path).layout().engines.back().rotation == rotated,
+                "The rotated engine did not round trip through the workshop save file");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(mounts.back().rotation == neutralPartRotation, "Undo did not restore the engine orientation");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
+        require(mounts.back().rotation == rotated, "Redo did not restore the rotated angle");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(mounts.size() == installedEngines, "Undo did not remove the installed engine assembly");
+
+        std::optional<glm::vec2> rudderPixel;
+        blueprint->forEachVoxel([&](glm::ivec3 voxel, std::uint8_t, std::uint8_t group) {
+            if (group != 4 || rudderPixel) return;
+            const auto center = blueprint->center(voxel);
+            const auto hit = blueprint->trace(initialEye, center);
+            const auto at = project(center);
+            if (hit && hit->cell == voxel && at.x > 164 && at.x < 580 && at.y > 80 && at.y < 520) rudderPixel = at;
+        });
+        require(rudderPixel.has_value(), "No visible rudder voxel was found");
+        click(*rudderPixel, GLFW_MOUSE_BUTTON_LEFT);
+        require(editor->selectedControl() == 3, "The gizmo did not select the clicked control surface");
+        dragRing(AircraftStructure(blueprint.get()).pivots()[4], 0);
+        require(std::abs(blueprint->layout().controls[3].rotation.x) > 0.05f, "The X ring did not rotate the selected control surface");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        tap(GLFW_KEY_V);
 
         cursor(handle, 20, 300);
         frame();
@@ -280,10 +413,69 @@ namespace
         tap(GLFW_KEY_DELETE);
         require(blueprint->layout().controls.size() == groups + 1, "Delete did not remove the selected group");
 
+        click(ui(1059, 72), GLFW_MOUSE_BUTTON_LEFT);
+        require(editor->panel() == AircraftEditorScene::Panel::loadout, "The Loadout tab did not open");
+        click(ui(1050, 126), GLFW_MOUSE_BUTTON_LEFT);
+        click(ui(855, 180), GLFW_MOUSE_BUTTON_LEFT);
+        click(ui(1026, 180), GLFW_MOUSE_BUTTON_LEFT);
+        click(ui(980, 180), GLFW_MOUSE_BUTTON_LEFT);
+        click(ui(855, 272), GLFW_MOUSE_BUTTON_LEFT);
+        click(ui(1026, 272), GLFW_MOUSE_BUTTON_LEFT);
+        const AircraftLoadout expectedLoadout{AircraftAmmo::heavy, 101, 10};
+        require(blueprint->layout().loadout == expectedLoadout, "The workshop did not apply the chosen ammo and fuel");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Z);
+        require(blueprint->layout().loadout.fuelLiters == 0, "Undo did not restore the previous fuel setting");
+        chord(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_Y);
+        require(blueprint->layout().loadout == expectedLoadout, "Redo did not restore the loadout");
+        renderer.renderScene(*scenes.active(), 800, 600);
+        require(glGetError() == GL_NO_ERROR, "The Loadout tab did not render");
+
         TemporaryBlueprint save;
         blueprint->save(save.path);
         auto loaded = AircraftBlueprint::load(save.path);
         require(loaded.snapshot() == blueprint->snapshot(), "Saving and loading changed the design");
+
+        const auto writeLegacyComponents = [&](const TemporaryBlueprint& file, bool loadout) {
+            std::ifstream current(save.path);
+            std::ofstream earlier(file.path);
+            std::string line;
+            std::getline(current, line);
+            earlier << "MINEFLIGHT-AIRCRAFT " << (loadout ? 5 : 4) << '\n';
+            while (std::getline(current, line))
+            {
+                if (!loadout && line.starts_with("loadout ")) continue;
+                if (line.starts_with("control "))
+                {
+                    std::istringstream fields(line);
+                    std::string label, axes;
+                    bool inverted, hinge;
+                    float degrees;
+                    fields >> label >> axes >> inverted >> degrees >> hinge;
+                    earlier << label << ' ' << axes << ' ' << inverted << ' ' << degrees << ' ' << hinge;
+                    std::string item;
+                    if (hinge)
+                        for (int i = 0; i < 6; ++i) { fields >> item; earlier << ' ' << item; }
+                    for (int i = 0; i < 4; ++i) fields >> item;
+                    std::getline(fields, line);
+                }
+                else if (line.starts_with("engine ") || line.starts_with("wheel "))
+                    for (int i = 0; i < 4; ++i) line.resize(line.rfind(' '));
+                earlier << line << '\n';
+            }
+        };
+        TemporaryBlueprint versionFour;
+        writeLegacyComponents(versionFour, false);
+        const auto legacyDesign = AircraftBlueprint::load(versionFour.path);
+        require(legacyDesign.layout().loadout == AircraftLoadout{} && legacyDesign.count() == blueprint->count(),
+                "An earlier aircraft file did not receive the default loadout");
+        TemporaryBlueprint versionFive;
+        writeLegacyComponents(versionFive, true);
+        const auto previousDesign = AircraftBlueprint::load(versionFive.path);
+        require(previousDesign.layout().loadout == blueprint->layout().loadout &&
+                    previousDesign.layout().engines.front().rotation == neutralPartRotation &&
+                    previousDesign.layout().wheels.front().rotation == neutralPartRotation &&
+                    previousDesign.layout().controls.front().rotation == neutralPartRotation,
+                "An earlier loaded design lost its loadout or neutral component orientations");
 
         TemporaryBlueprint legacy;
         {
@@ -314,6 +506,8 @@ namespace
                 "Test Fly did not launch the edited aircraft");
         key(handle, GLFW_KEY_ENTER, 0, GLFW_RELEASE, 0);
         frame();
+        renderer.renderScene(*scenes.active(), 800, 600);
+        require(glGetError() == GL_NO_ERROR, "Test Fly did not render the fueled aircraft and HUD");
         bool foundCustomAircraft = false;
         for (const auto entity : scenes.active()->registry().view<Aircraft>())
             foundCustomAircraft |= std::abs(scenes.active()->registry().get<Aircraft>(entity).currentMass - AircraftStructure().mass()) > 0.5f;
@@ -330,6 +524,9 @@ namespace
             entt::registry entities;
             FlightWorld world(entities, WorldMode::offline, false, blueprint.get());
             auto& aircraft = world.aircraft();
+            require(aircraft.state().fuelLiters == 10.0 && world.weapons().definition().name == "HEAVY AMMO" &&
+                    world.weapons().ammunition() == 101 && world.weapons().reserveRounds() == 0,
+                    "Test Fly did not install the authored loadout");
             const auto body = world.bodyState(aircraft);
             const auto point = blueprint->center(cell);
             const auto tip = body.transform.position + body.transform.rotation * point;
@@ -337,6 +534,11 @@ namespace
             aircraft.crash({tip, {0, 1, 0}, 18, {0, -18, 0}});
             require(aircraft.structure().count() < before && aircraft.state().integrity.wingFraction(1) < 1,
                     "An authored voxel did not participate in structural damage");
+            const auto damagedMass = aircraft.structure().mass() + aircraft.state().fuelMass();
+            const auto inverseMass = world.physics().massProperties(aircraft.entity()).inverseMass;
+            require(std::abs(1.0f / inverseMass - damagedMass) < 0.001 &&
+                    std::abs(aircraft.state().currentMass - damagedMass) < 0.001,
+                    "Rebuilding the damaged collider lost the remaining fuel mass");
             world.resetAircraft();
             require(aircraft.structure().count() == before, "Reset did not restore the authored blueprint");
         }
@@ -365,13 +567,17 @@ namespace
         require(standardWheel.installedGear == 1 && (standardWheel.standardGear & 1u) && standardWheel.steerableGear == 1 &&
                 std::abs(blueprint->layout().wheels[0].strut - 1.0f) < 0.001f,
                 "The selected wheel did not take its steering and strut length");
+        tap(GLFW_KEY_Q);
+        dragRing(blueprint->mountPosition(*first), 2);
+        require(std::abs(blueprint->layout().wheels[0].rotation.z) > 0.05f, "The Z ring did not rotate the selected wheel");
         TemporaryBlueprint blankSave;
         blueprint->save(blankSave.path);
         const auto blank = AircraftBlueprint::load(blankSave.path);
         Aircraft emptyEquipment;
         AircraftStructure(&blank).updateAircraft(emptyEquipment);
         require(blank.count() == 2 && emptyEquipment.integrity.engine == 0 && emptyEquipment.aero.engines.empty() &&
-                emptyEquipment.wheelCount == 1, "Blank design loaded with implicit stock equipment");
+                emptyEquipment.wheelCount == 1 && emptyEquipment.gearRotations[0] == blueprint->layout().wheels[0].rotation,
+                "The loaded design lost the wheel rotation or gained stock equipment");
     }
 
     void exerciseAircraftModules()
@@ -454,6 +660,7 @@ namespace
         auto& player = world.aircraft();
         auto& target = world.spawnAiAircraft();
         const auto voxels = target.structure().count();
+        const auto dryMass = target.structure().mass();
         const auto ownVoxels = player.structure().count();
         BodyState movingStart{{{-20,1500,0}},{0,0,0},{0,0,0}};
         BodyState movingEnd{{{20,1500,0}},{0,0,0},{0,0,0}};
@@ -474,7 +681,7 @@ namespace
         world.physics().resetBody(target.entity(),{{0,1500,-100}},{0,0,0},{0,0,0});
         world.weapons().setTrigger(true);
         for (int i=0; i<30; ++i) world.update(PhysicsWorld::fixedStep);
-        require(target.structure().count()<voxels && target.state().currentMass<Aircraft::mass,
+        require(target.structure().count()<voxels && target.state().aero.mass<dryMass,
                 "Gun hits did not remove AI aircraft structure and mass");
         require(player.structure().count()==ownVoxels,"Forward gun struck its own aircraft");
         const auto capacity = world.weapons().definition().ammunition;
@@ -964,8 +1171,9 @@ namespace
         const glm::vec3 position{66,world.terrain().heightAt(66,66)+25,66};
         aircraft.state().throttle = 0;
         world.physics().resetBody(aircraft.entity(), {position}, {0,-70,0}, glm::vec3{0});
-        for (int step=0; step<240 && aircraft.state().currentMass>Aircraft::mass-0.1f; ++step) world.update(1.0f/120);
-        require(aircraft.state().currentMass<Aircraft::mass-0.1f,"Terrain impact did not remove aircraft voxels");
+        const auto dryMass = aircraft.structure().mass();
+        for (int step=0; step<240 && aircraft.state().aero.mass>dryMass-0.1f; ++step) world.update(1.0f/120);
+        require(aircraft.state().aero.mass<dryMass-0.1f,"Terrain impact did not remove aircraft voxels");
         require(aircraft.debrisCount()<=48,"Crash exceeded the debris body budget");
         for (const auto wing : aircraft.wings())
         {

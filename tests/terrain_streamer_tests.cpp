@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -11,8 +12,12 @@
 #include <glm/ext/matrix_transform.hpp>
 
 #include "platform/window.h"
+#include "rendering/colored_vertex.h"
+#include "rendering/mesh.h"
 #include "rendering/renderer.h"
+#include "rendering/vertex_buffer_layout.h"
 #include "scene/environment.h"
+#include "terrain/airfield.h"
 #include "world/world_assets.h"
 #include "terrain/terrain_streamer.h"
 
@@ -62,9 +67,75 @@ namespace
             output.write(reinterpret_cast<const char*>(pixels.data() + y * width * 3), width * 3);
     }
 
+    void exerciseFlightShading(Renderer& renderer)
+    {
+        const auto sample = [] {
+            std::array<unsigned char, 4> pixel;
+            glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+            return pixel;
+        };
+        SceneEnvironment environment;
+        environment.ambientLight = glm::vec3{1};
+        environment.sky.color = {0.71f, 0.82f, 0.89f};
+        environment.sky.gradient.emplace();
+        environment.fog = {true, environment.sky.color, 4500, 8192, HeightFogSettings{}};
+        const auto cube = createPhysicsCube(70);
+        const auto material = createVertexColorMaterial();
+        const auto horizonView = [](float height) {
+            const glm::vec3 eye{0, height, 0};
+            return RenderView{64, 64, glm::perspectiveRH_NO(glm::radians(64.0f), 1.0f, 1.0f, 2000.0f),
+                              glm::lookAtRH(eye, eye + glm::vec3{0, 0, -1}, {0, 1, 0}), eye};
+        };
+        const auto drawCube = [&](float height) {
+            const RenderQueue queue{{*cube, *material, glm::translate(glm::mat4{1}, {0, height, -1000}), false}};
+            renderer.renderScene(queue, {}, environment, horizonView(height));
+            return sample();
+        };
+        const auto low = drawCube(10);
+        const auto high = drawCube(1500);
+        require(low[2] > high[2] + 25, "Height fog did not decrease with altitude");
+        renderer.renderScene({}, {}, environment, horizonView(10));
+        const auto sky = sample();
+        environment.fog.start = 350;
+        environment.fog.end = 600;
+        const auto far = drawCube(10);
+        for (int channel = 0; channel < 3; ++channel)
+            require(std::abs(far[channel] - sky[channel]) <= 2, "Distant fog did not match the sky");
+
+        environment.fog.enabled = false;
+        const auto runway = createTerrainMaterial(true);
+        const auto x = Airfield::centerX;
+        const auto y = Airfield::elevation;
+        const auto z = Airfield::northEnd + 70.0f;
+        const glm::vec3 up{0, 1, 0};
+        const glm::vec3 asphalt{0.22f, 0.23f, 0.24f};
+        const std::array<ColoredVertex, 4> vertices{{
+            {{x - 24, y, z + 70}, up, asphalt}, {{x + 24, y, z + 70}, up, asphalt},
+            {{x + 24, y, z - 70}, up, asphalt}, {{x - 24, y, z - 70}, up, asphalt},
+        }};
+        const std::array indices{0u, 1u, 2u, 0u, 2u, 3u};
+        const Mesh surface(std::as_bytes(std::span{vertices}), indices, VertexBufferLayout(sizeof(ColoredVertex), {
+            {0, 3, GL_FLOAT, GL_FALSE, offsetof(ColoredVertex, position)},
+            {1, 3, GL_FLOAT, GL_FALSE, offsetof(ColoredVertex, normal)},
+            {2, 3, GL_FLOAT, GL_FALSE, offsetof(ColoredVertex, color)},
+        }));
+        const RenderQueue ground{{surface, *runway, glm::mat4{1}, false}};
+        const auto marking = [&](float halfSpan, float across) {
+            const glm::vec3 eye{x + across - halfSpan / 64, y + 100, z + halfSpan / 64};
+            const auto projection = glm::orthoRH_NO(-halfSpan, halfSpan, -halfSpan, halfSpan, 1.0f, 200.0f);
+            const auto view = glm::lookAtRH(eye, eye - up, {0, 0, -1});
+            renderer.renderScene(ground, {}, environment, {64, 64, projection, view, eye});
+            return sample()[0];
+        };
+        require(marking(8, 0) > 215 && marking(8, 2) < 65, "Close runway paint or asphalt color changed");
+        const auto subpixelPaint = marking(64, 0);
+        require(subpixelPaint > 120 && subpixelPaint < 145, "Subpixel runway paint did not retain fractional coverage");
+    }
+
     void exercise(const char* capturePath)
     {
         Renderer renderer;
+        exerciseFlightShading(renderer);
         Terrain terrain(42617u);
         TerrainStreamer streamer(terrain);
         const auto started = Clock::now();

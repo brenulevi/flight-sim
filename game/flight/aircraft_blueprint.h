@@ -1,11 +1,29 @@
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <vector>
 #include "aircraft_layout.h"
 #include "voxel/voxel_grid.h"
+
+struct AircraftLoadoutCapacity
+{
+    int fuelLiters = 0;
+    std::array<int, static_cast<std::size_t>(AircraftAmmo::count)> ammoRounds{};
+
+    int maxRounds(AircraftAmmo ammo) const { return ammoRounds.at(static_cast<std::size_t>(ammo)); }
+    int loadedRounds(const AircraftLoadout& loadout) const
+    {
+        const int capacity = maxRounds(loadout.ammo);
+        return std::clamp(loadout.rounds.value_or(capacity), 0, capacity);
+    }
+    int loadedFuel(const AircraftLoadout& loadout) const
+    {
+        return std::clamp(loadout.fuelLiters.value_or(fuelLiters), 0, fuelLiters);
+    }
+};
 
 // An editable aircraft design: one voxel lattice plus components.
 //
@@ -55,6 +73,8 @@ public:
     VoxelGrid part(std::size_t index) const;
 
     const AircraftLayout& layout() const { return layout_; }
+    void setLoadout(const AircraftLoadout& loadout);
+    AircraftLoadoutCapacity loadoutCapacity() const;
     bool setSeat(glm::ivec3 cell);
     std::optional<std::size_t> addControl(std::string name = {});
     bool removeControl(std::size_t index); // Its voxels return to the airframe.

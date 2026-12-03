@@ -37,6 +37,7 @@ namespace AircraftAnalysis
     // Finds the lifting panels, splits them into spanwise strips and fills the
     // whole-aircraft lift parameters of the model.
     void liftingSurfaces(std::span<const DesignVoxel> voxels, float cellSize, AeroModel& model);
+    void summarizeLift(AeroModel& model, float span);
     void bodyDrag(std::span<const DesignVoxel> voxels, float cellSize, AeroModel& model);
     // Fits a hinge along the boundary between a control group and the fixed airframe.
     Hinge fitHinge(std::span<const DesignVoxel> voxels, std::uint8_t group, float cellSize);

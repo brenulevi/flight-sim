@@ -75,18 +75,21 @@ bool Shader::hasUniform(const std::string& name)
     return findUniformLocation(name) != -1;
 }
 
-Shader Shader::fromFiles(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath)
+Shader Shader::fromFiles(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath,
+                         const std::filesystem::path& fragmentLibrary)
 {
     const std::string vertexSource = readShaderFile(vertexPath);
-    const std::string fragmentSource = readShaderFile(fragmentPath);
+    std::string fragmentSource = readShaderFile(fragmentPath);
+    if (!fragmentLibrary.empty()) fragmentSource += "\n#line 1 1\n" + readShaderFile(fragmentLibrary);
     try
     {
         return Shader(vertexSource.c_str(), fragmentSource.c_str());
     }
     catch (const std::runtime_error& error)
     {
+        const auto library = fragmentLibrary.empty() ? std::string{} : " with " + fragmentLibrary.string();
         throw std::runtime_error("Shader files " + vertexPath.string() + " and " + fragmentPath.string() +
-                                 ": " + error.what());
+                                 library + ": " + error.what());
     }
 }
 

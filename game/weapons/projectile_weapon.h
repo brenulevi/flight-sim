@@ -44,6 +44,7 @@ public:
               const Trace& trace, const Impact& impact);
     const WeaponDefinition& definition() const { return weapon_; }
     int ammunition() const { return ammunition_; }
+    std::optional<int> reserveRounds() const { return reserveRounds_; }
     float reloadRemaining() const { return reloadRemaining_; }
     std::optional<float> reloadProgress() const
     {
@@ -57,6 +58,7 @@ public:
 private:
     WeaponDefinition weapon_;
     int ammunition_ = 0, fired_ = 0;
+    std::optional<int> reserveRounds_;
     float cooldown_ = 0, hitFeedback_ = 0;
     float reloadRemaining_ = 0;
     bool trigger_ = false;

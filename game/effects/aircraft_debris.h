@@ -18,7 +18,7 @@ public:
     AircraftDebris();
     void emit(std::span<const AircraftVoxel> voxels, const BodyState& body,
               const StaticImpact& impact, std::span<const glm::quat> rotations,
-              std::span<const glm::vec3> pivots);
+              std::span<const glm::vec3> pivots, bool terrainContact = false);
     void step(float seconds, const Terrain& terrain);
     void clear();
     std::shared_ptr<ParticleSystem> system() const { return system_; }

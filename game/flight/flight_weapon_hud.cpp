@@ -89,11 +89,17 @@ void FlightWeaponHud::build(UiCanvas& canvas, const RenderView& view, const Proj
         text(canvas,{20,size.y-47},flightTime,amber);
     }
     char status[64];
-    std::snprintf(status,sizeof(status),"%.*s  %03d / %03d",static_cast<int>(weapon.name.size()),weapon.name.data(),
-                  weapons.ammunition(),weapon.ammunition);
+    const auto reserve = weapons.reserveRounds();
+    if (reserve)
+        std::snprintf(status,sizeof(status),"%.*s  %d / %d   %d RESERVE",static_cast<int>(weapon.name.size()),weapon.name.data(),
+                      weapons.ammunition(),weapon.ammunition,*reserve);
+    else
+        std::snprintf(status,sizeof(status),"%.*s  %03d / %03d",static_cast<int>(weapon.name.size()),weapon.name.data(),
+                      weapons.ammunition(),weapon.ammunition);
     text(canvas,{20,size.y-104},status,amber);
     if (!weapons.reloadProgress())
-        text(canvas,{20,size.y-85},weapons.ammunition()>0 ? "LMB: FIRE   R: RELOAD" : "EMPTY - R: RELOAD",white);
+        text(canvas,{20,size.y-85},reserve && *reserve == 0 ? (weapons.ammunition() > 0 ? "LMB: FIRE" : "OUT OF AMMO") :
+             (weapons.ammunition() > 0 ? "LMB: FIRE   R: RELOAD" : "EMPTY - R: RELOAD"),white);
     text(canvas,{20,size.y-66},target ? (solution ? "NOSE CROSS TO AIM RING" : "TARGET OUT OF GUN RANGE")
                                          : "MMB: LOCK FOR LEAD + DROP",white);
 }

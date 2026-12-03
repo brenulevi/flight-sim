@@ -25,6 +25,7 @@ struct BoxCollider
     glm::vec3 center;
     glm::vec3 halfExtents;
     float density = 1000.0f;
+    glm::quat rotation{1, 0, 0, 0};
 };
 
 struct BodyProperties
@@ -87,6 +88,8 @@ public:
     // Preserves entity pose and the rigid velocity field while changing shape, COM and inertia.
     // Call between physics steps, never from a contact callback.
     void replaceCompound(entt::entity entity, std::span<const BoxCollider> boxes, float mass);
+    // Scale a dynamic body's inertia with its mass while keeping its shape and center of mass.
+    void setBodyMass(entt::entity entity, float mass);
     // Vertices are local to the entity's Transform. Destroying the entity removes its collider.
     void attachStaticMesh(entt::entity entity, std::span<const glm::vec3> vertices,
                           std::span<const unsigned int> indices, const BodyProperties& properties = {});

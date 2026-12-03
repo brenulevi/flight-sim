@@ -29,9 +29,11 @@ public:
 
     void clear();
     void beginFrame(int width, int height, const glm::vec3& clearColor);
-    void beginScene(const SceneEnvironment& environment, const SceneView& view);
+    void beginScene(const SceneEnvironment& environment, const SceneView& view,
+                    const glm::vec3& towardSun = {0, 1, 0});
     // Sets common ambient/fog uniforms on a compatible, currently active shader.
-    void applyEnvironment(Shader& shader, const SceneEnvironment& environment) const;
+    void applyEnvironment(Shader& shader, const SceneEnvironment& environment,
+                          const glm::vec3& towardSun = {0, 1, 0}) const;
     void draw(const Mesh& mesh) const;
     // Standard scene rendering is owned by the engine, including registered passes.
     void renderScene(Scene& scene, int width, int height);

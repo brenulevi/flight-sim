@@ -17,6 +17,20 @@ namespace LandingGear
         return rudder * glm::radians(std::lerp(26.0f, 3.5f, glm::smoothstep(3.0f, 24.0f, speed)));
     }
 
+    glm::quat wheelRotation(const Aircraft& aircraft, std::size_t wheel, float steering)
+    {
+        const auto mount = aircraft.gearRotations[wheel];
+        if (!(aircraft.steerableGear & (1u << wheel))) return mount;
+        return mount * glm::angleAxis(-steering, glm::vec3{0, 1, 0});
+    }
+
+    float tireGroundReach(const Aircraft& aircraft, std::size_t wheel, glm::quat bodyRotation, float steering)
+    {
+        if (aircraft.gearRotations[wheel] == neutralPartRotation) return tireRadius;
+        const auto axle = bodyRotation * wheelRotation(aircraft, wheel, steering) * glm::vec3{1, 0, 0};
+        return tireRadius * std::sqrt(std::max(0.0f, 1.0f - axle.y * axle.y)) + tireHalfWidth * std::abs(axle.y);
+    }
+
     Forces calculate(const Terrain& terrain, const BodyState& body, Aircraft& aircraft)
     {
         Forces result;
@@ -35,7 +49,7 @@ namespace LandingGear
             const auto wheel = 1u << i;
             if ((aircraft.failedGear & wheel) || !(aircraft.installedGear & wheel)) continue;
             const auto hub = origin + rotation * aircraft.gearHubs[i];
-            constexpr float rayLength = tireRadius + probeStartAboveHub;
+            const float rayLength = tireGroundReach(aircraft, i, rotation, steering) + probeStartAboveHub;
             const auto start = hub + up * probeStartAboveHub;
             const auto hit = terrain.trace(start, start - up * rayLength);
             if (!hit) continue;
@@ -58,7 +72,19 @@ namespace LandingGear
             if (load <= 0.0f) continue;
             aircraft.grounded = true;
 
-            const auto forward = (aircraft.steerableGear & wheel) ? glm::angleAxis(-steering, up) * heading : heading;
+            const auto authored = aircraft.gearRotations[i];
+            // The stock wheels steer in the ground plane. Angled mounts follow their own rolling direction.
+            auto forward = heading;
+            if (authored == neutralPartRotation)
+            {
+                if (aircraft.steerableGear & wheel) forward = glm::angleAxis(-steering, up) * heading;
+            }
+            else
+            {
+                const auto wheelForward = rotation * wheelRotation(aircraft, i, steering) * glm::vec3{0, 0, -1};
+                const glm::vec3 flat{wheelForward.x, 0, wheelForward.z};
+                if (glm::dot(flat, flat) > 1e-6f) forward = glm::normalize(flat);
+            }
             const auto right = glm::cross(forward, up);
             const float speed = glm::dot(velocity, forward);
             const float lateralSpeed = glm::dot(velocity, right);

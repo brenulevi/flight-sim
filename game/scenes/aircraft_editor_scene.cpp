@@ -9,6 +9,7 @@
 
 #include "flight/airplane_mesh.h"
 #include "flight/aircraft_structure.h"
+#include "flight/aircraft_weapon.h"
 #include "flight/landing_gear.h"
 #include "platform/input.h"
 #include "rendering/material.h"
@@ -30,6 +31,9 @@ namespace
     constexpr float initialDistance = 15.0f;
     constexpr auto blueprintFile = "aircraft.wings";
     constexpr std::size_t undoLimit = 80;
+    constexpr float ammoTypeY = 114;
+    constexpr float ammoAmountY = 148;
+    constexpr float fuelAmountY = 240;
 
     constexpr glm::vec4 backdrop{0.040f, 0.075f, 0.098f, 1};
     constexpr glm::vec4 surface{0.062f, 0.105f, 0.13f, 1};
@@ -91,7 +95,7 @@ namespace
         const char* help;
     };
 
-    constexpr std::array<ToolInfo, 9> tools{{
+    constexpr std::array<ToolInfo, 10> tools{{
         {AircraftEditorScene::Tool::place, GLFW_KEY_V, "PLACE", "V", "CLICK OR DRAG TO BUILD   RIGHT CLICK ERASES   ALT CLICK PICKS A BLOCK"},
         {AircraftEditorScene::Tool::erase, GLFW_KEY_E, "ERASE", "E", "CLICK OR DRAG TO REMOVE VOXELS"},
         {AircraftEditorScene::Tool::paint, GLFW_KEY_C, "PAINT", "C", "DRAG TO RECOLOR   SHIFT DRAG CHANGES THE BLOCK TYPE"},
@@ -99,8 +103,9 @@ namespace
         {AircraftEditorScene::Tool::assign, GLFW_KEY_G, "CONTROL", "G", "DRAG OVER VOXELS TO MAKE THEM MOVE WITH THE SELECTED CONTROL   RIGHT DRAG RELEASES"},
         {AircraftEditorScene::Tool::hinge, GLFW_KEY_H, "HINGE", "H", "CLICK TWO VOXELS FOR A MANUAL HINGE   AUTO HINGE IN THE CONTROLS TAB"},
         {AircraftEditorScene::Tool::seat, GLFW_KEY_T, "SEAT", "T", "CLICK A FRAME VOXEL FOR THE PILOT SEAT"},
-        {AircraftEditorScene::Tool::engine, GLFW_KEY_N, "ENGINE", "N", "CLICK A FACE TO MOUNT   THRUST POINTS OUT OF THE FACE   J PROP OR JET   R REVERSE"},
+        {AircraftEditorScene::Tool::engine, GLFW_KEY_N, "ENGINE", "N", "HOVER A FACE TO PREVIEW   CLICK TO MOUNT   J PROP OR JET   R REVERSE"},
         {AircraftEditorScene::Tool::wheel, GLFW_KEY_W, "WHEEL", "W", "CLICK A FACE TO MOUNT A WHEEL   S STEERING   [ ] STRUT LENGTH   RIGHT CLICK REMOVES"},
+        {AircraftEditorScene::Tool::rotate, GLFW_KEY_Q, "ROTATE", "Q", "SELECT A PART AND DRAG AN XYZ RING   SHIFT SNAPS   ESC CANCELS"},
     }};
 
     bool down(const Input& input, int a, int b) { return input.key(a).down || input.key(b).down; }
@@ -181,6 +186,7 @@ AircraftEditorScene::AircraftEditorScene(std::shared_ptr<AircraftBlueprint> blue
     markerMesh_ = AirplaneMesh::uploadVoxels(marker);
     engineMeshes_ = {AirplaneMesh::engine(EngineKind::propeller), AirplaneMesh::engine(EngineKind::jet)};
     rebuildMeshes();
+    refreshReport();
     updateCamera();
     addRenderSource([this](RenderQueue& queue) { submitWorkshop(queue); });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) { draw(canvas, view); });
@@ -216,11 +222,13 @@ void AircraftEditorScene::rebuildMeshes()
                                               : view_ == View::groups ? std::span<const glm::vec3>(plainPalette())
                                                                       : std::span<const glm::vec3>(AirplaneMesh::voxelColors());
     partMeshes_.assign(blueprint_->partCount(), nullptr);
+    partGrids_.clear();
     for (std::size_t i = 0; i < partMeshes_.size(); ++i)
     {
-        const auto grid = blueprint_->part(i);
+        const auto& grid = partGrids_.emplace_back(blueprint_->part(i));
         if (grid.count()) partMeshes_[i] = AirplaneMesh::uploadVoxels(grid, {}, palette);
     }
+    loadoutCapacity_ = blueprint_->loadoutCapacity();
     meshesDirty_ = false;
 }
 
@@ -258,15 +266,22 @@ glm::vec3 AircraftEditorScene::rayEnd(glm::vec2 windowSize, glm::vec2 cursor) co
 
 std::optional<AircraftEditorScene::Hover> AircraftEditorScene::pick(glm::vec2 windowSize, glm::vec2 cursor) const
 {
-    const auto hit = blueprint_->trace(camera().position(), rayEnd(windowSize, cursor));
+    const auto hit = traceVoxels(camera().position(), rayEnd(windowSize, cursor));
     if (!hit) return std::nullopt;
     return Hover{hit->cell, hit->normal};
 }
 
 std::optional<glm::ivec3> AircraftEditorScene::planeCell(glm::vec2 windowSize, glm::vec2 cursor, const Stroke& stroke) const
 {
-    const auto origin = camera().position();
-    const auto direction = glm::normalize(rayEnd(windowSize, cursor) - origin);
+    auto origin = camera().position();
+    auto direction = glm::normalize(rayEnd(windowSize, cursor) - origin);
+    if (stroke.group && structure_ && stroke.group < structure_->partCount())
+    {
+        const auto pivot = structure_->pivots()[stroke.group];
+        const auto inverse = glm::conjugate(blueprint_->layout().controls[stroke.group - 1].rotation);
+        origin = pivot + inverse * (origin - pivot);
+        direction = inverse * direction;
+    }
     if (std::abs(direction[stroke.axis]) < 1e-4f) return std::nullopt;
     const float plane = AircraftBlueprint::origin[stroke.axis] + (static_cast<float>(stroke.layer) + 0.5f) * AircraftBlueprint::cellSize;
     const float distance = (plane - origin[stroke.axis]) / direction[stroke.axis];
@@ -293,7 +308,13 @@ void AircraftEditorScene::selectTool(Tool tool)
         if (!selectedControl_ && !blueprint_->layout().controls.empty()) selectedControl_ = 0;
         if (!selectedControl_) message_ = "ADD A CONTROL GROUP FIRST   + GROUP OR + L/R PAIR";
     }
+    if (tool == Tool::engine)
+    {
+        selectedEngine_.reset();
+        selectedWheel_.reset();
+    }
     if (tool == Tool::engine || tool == Tool::wheel || tool == Tool::seat) panel_ = Panel::mounts;
+    if (tool == Tool::rotate) report();
 }
 
 void AircraftEditorScene::beginEdit()
@@ -357,6 +378,14 @@ void AircraftEditorScene::replaceDesign(AircraftBlueprint design, std::string me
     message_ = std::move(message);
 }
 
+void AircraftEditorScene::changeLoadout(const AircraftLoadout& loadout)
+{
+    if (blueprint_->layout().loadout == loadout) return;
+    beginEdit();
+    blueprint_->setLoadout(loadout);
+    edited();
+}
+
 std::optional<glm::ivec3> AircraftEditorScene::mirrored(glm::ivec3 cell) const
 {
     const auto point = blueprint_->center(cell);
@@ -383,6 +412,7 @@ std::uint8_t AircraftEditorScene::mirrorGroup(std::uint8_t group, bool create)
     control.axes = source.axes;
     control.inverted = source.inverted;
     control.maxDeflection = source.maxDeflection;
+    control.rotation = {source.rotation.w, source.rotation.x, -source.rotation.y, -source.rotation.z};
     return static_cast<std::uint8_t>(*added + 1);
 }
 
@@ -528,6 +558,9 @@ void AircraftEditorScene::useTool(const Hover& hover, bool left, bool right, boo
     beginEdit();
     switch (tool_)
     {
+    case Tool::rotate:
+        pending_.reset();
+        return;
     case Tool::seat:
         if (left) finish(blueprint_->setSeat(cell), "PILOT SEAT SET   LOSING IT ENDS THE FLIGHT", "THE SEAT NEEDS A FIXED FRAME VOXEL");
         else pending_.reset();
@@ -559,7 +592,7 @@ void AircraftEditorScene::useTool(const Hover& hover, bool left, bool right, boo
         const bool full = layout.engines.size() >= AircraftLayout::maxEngines;
         const bool added = blueprint_->addEngine({cell, hover.normal, hover.normal, engineKind_});
         if (added) selectedEngine_ = blueprint_->layout().engines.size() - 1;
-        finish(added, "ENGINE MOUNTED   SURROUND IT WITH ENGINE BLOCKS FOR POWER",
+        finish(added, "ENGINE ASSEMBLY MOUNTED",
                full ? "AT MOST 4 ENGINES" : "ENGINES MOUNT ON FIXED VOXELS");
         return;
     }
@@ -589,7 +622,11 @@ void AircraftEditorScene::useTool(const Hover& hover, bool left, bool right, boo
         }
         const bool full = layout.wheels.size() >= AircraftLayout::maxWheels;
         const bool added = blueprint_->addWheel({cell, 0.95f, false, true});
-        if (added) selectedWheel_ = blueprint_->layout().wheels.size() - 1;
+        if (added)
+        {
+            selectedWheel_ = blueprint_->layout().wheels.size() - 1;
+            selectedEngine_.reset();
+        }
         finish(added, "WHEEL MOUNTED   S STEERING   [ ] STRUT LENGTH",
                full ? "AT MOST 8 WHEELS" : "WHEELS MOUNT ON FIXED VOXELS");
         return;
@@ -660,8 +697,9 @@ void AircraftEditorScene::useTool(const Hover& hover, bool left, bool right, boo
         const auto normal = glm::ivec3(hover.normal);
         const int axis = normal.x != 0 ? 0 : normal.y != 0 ? 1 : 2;
         const auto target = removing ? cell : cell + normal;
-        stroke_ = Stroke{removing, axis, target[axis]};
-        const bool changed = removing ? erase(target) : place(target, blueprint_->group(cell));
+        const auto group = blueprint_->group(cell);
+        stroke_ = Stroke{removing, axis, target[axis], group};
+        const bool changed = removing ? erase(target) : place(target, group);
         if (changed) edited();
         return;
     }
@@ -730,7 +768,7 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
     constexpr float column = (leftWidth - 24) / 2;
     for (std::size_t i = 0; i <= tools.size(); ++i)
     {
-        const Bounds bounds{{10 + static_cast<float>(i % 2) * (column + 4), 76 + static_cast<float>(i / 2) * 34}, {column, 30}};
+        const Bounds bounds{{10 + static_cast<float>(i % 2) * (column + 4), 76 + static_cast<float>(i / 2) * 31}, {column, 28}};
         if (i == tools.size())
         {
             auto& mirror = add(bounds, "MIRROR", [this] { mirror_ = !mirror_; });
@@ -825,10 +863,11 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
     // Inspector tabs.
     const float panelX = size.x - rightWidth + 10;
     const float panelWidth = rightWidth - 20;
-    const std::array<std::pair<const char*, Panel>, 3> tabs{{{"DATA", Panel::data}, {"CONTROLS", Panel::controls}, {"MOUNTS", Panel::mounts}}};
+    constexpr std::array tabs{std::pair{"DATA", Panel::data}, std::pair{"CONTROLS", Panel::controls},
+                              std::pair{"MOUNTS", Panel::mounts}, std::pair{"LOADOUT", Panel::loadout}};
     for (std::size_t i = 0; i < tabs.size(); ++i)
     {
-        const float width = (panelWidth - 8) / 3;
+        const float width = (panelWidth - 12) / 4;
         auto& tab = add({{panelX + static_cast<float>(i) * (width + 4), 60}, {width, 24}}, tabs[i].first,
                         [this, panel = tabs[i].second] { panel_ = panel; renaming_ = false; });
         tab.active = panel_ == tabs[i].second;
@@ -851,8 +890,11 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
             auto& row = add({{panelX, y}, {panelWidth, 44}}, "", [this, i] {
                 selectedControl_ = i;
                 renaming_ = false;
-                if (tool_ != Tool::hinge) tool_ = Tool::assign;
-                message_ = "DRAG OVER VOXELS TO ADD THEM TO " + blueprint_->layout().controls[i].name;
+                if (tool_ != Tool::rotate)
+                {
+                    if (tool_ != Tool::hinge) tool_ = Tool::assign;
+                    message_ = "DRAG OVER VOXELS TO ADD THEM TO " + blueprint_->layout().controls[i].name;
+                }
             });
             row.active = selectedControl_ == i;
             for (std::size_t axis = 0; axis < 3; ++axis)
@@ -910,6 +952,49 @@ void AircraftEditorScene::buildButtons(const Layout& placement)
         auto& remove = add({{panelX + 2 * (third + 4), y}, {third, 24}}, "DELETE", [this] { deleteSelection(); });
         remove.enabled = selectedControl_.has_value();
         remove.small = true;
+    }
+    else if (panel_ == Panel::loadout)
+    {
+        const auto& loadout = layout.loadout;
+        constexpr std::array types{AircraftAmmo::light, AircraftAmmo::standard, AircraftAmmo::heavy};
+        const float typeWidth = (panelWidth - 8) / 3;
+        for (std::size_t i = 0; i < types.size(); ++i)
+        {
+            const auto type = types[i];
+            const auto& preset = aircraftAmmoPresets[static_cast<std::size_t>(type)];
+            auto& button = add({{panelX + i * (typeWidth + 4), ammoTypeY}, {typeWidth, 24}}, std::string(preset.label),
+                               [this, type] {
+                auto selection = blueprint_->layout().loadout;
+                selection.ammo = type;
+                changeLoadout(selection);
+            });
+            button.active = type == loadout.ammo;
+            button.small = true;
+        }
+
+        const auto amount = [&](float y, int current, int maximum, int step, std::optional<int> AircraftLoadout::* field) {
+            const float width = (panelWidth - 20) / 6;
+            std::size_t index = 0;
+            const auto option = [&](std::string label, std::optional<int> value, bool enabled) {
+                auto& button = add({{panelX + index++ * (width + 4), y + 20}, {width, 24}}, std::move(label),
+                                   [this, field, value] {
+                    auto selection = blueprint_->layout().loadout;
+                    selection.*field = value;
+                    changeLoadout(selection);
+                });
+                button.small = true;
+                button.enabled = enabled;
+            };
+            option("0", 0, (loadout.*field) != 0);
+            option(format("-%d", step), std::max(0, current - step), current > 0);
+            option("-1", std::max(0, current - 1), current > 0);
+            option("+1", std::min(maximum, current + 1), current < maximum);
+            option(format("+%d", step), std::min(maximum, current + step), current < maximum);
+            option("MAX", std::nullopt, (loadout.*field).has_value());
+        };
+        amount(ammoAmountY, loadoutCapacity_.loadedRounds(loadout), loadoutCapacity_.maxRounds(loadout.ammo), 100,
+               &AircraftLoadout::rounds);
+        amount(fuelAmountY, loadoutCapacity_.loadedFuel(loadout), loadoutCapacity_.fuelLiters, 10, &AircraftLoadout::fuelLiters);
     }
     else
     {
@@ -1004,6 +1089,14 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
     const bool shift = down(input, GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT);
     const bool control = down(input, GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL);
     const bool alt = down(input, GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT);
+    if (rotationDrag_)
+    {
+        updateRotation(!left.down, pressed(GLFW_KEY_ESCAPE), shift);
+        if (meshesDirty_) rebuildMeshes();
+        if (reportDirty_) refreshReport();
+        buildButtons(placement_);
+        return;
+    }
     sinceEdit_ += frame.deltaSeconds;
     if (testing_) testTime_ += frame.deltaSeconds;
     requestedFlight_ = false;
@@ -1183,7 +1276,17 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
     hover_.reset();
     preview_.clear();
     if (!left.down && !right.down) stroke_.reset();
-    if (!testing_ && !orbiting_ && !consumed && inView)
+    if (!orbiting_ && !consumed && left.pressed && inView)
+    {
+        consumed = snapViewAxis(placement_);
+        if (!consumed && tool_ == Tool::rotate)
+        {
+            if (!testing_) rotationDrag_ = pickRotationHandle(placement_);
+            if (!testing_ && !rotationDrag_) selectPart(windowSize, cursor);
+            consumed = true;
+        }
+    }
+    if (!testing_ && tool_ != Tool::rotate && !orbiting_ && !consumed && inView)
     {
         hover_ = pick(windowSize, cursor);
         if ((left.pressed || right.pressed) && hover_)
@@ -1204,7 +1307,7 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
             {
                 if (const auto cell = planeCell(windowSize, cursor, *stroke_))
                 {
-                    const bool changed = stroke_->erase ? erase(*cell) : place(*cell, 0);
+                    const bool changed = stroke_->erase ? erase(*cell) : place(*cell, stroke_->group);
                     if (changed) edited();
                 }
             }
@@ -1218,9 +1321,11 @@ void AircraftEditorScene::update(const SceneUpdate& frame)
             const auto target = removing ? hover_->cell : hover_->cell + glm::ivec3(hover_->normal);
             if (blueprint_->inBounds(target) && (removing || !blueprint_->voxel(target)))
             {
-                preview_.push_back(target);
+                const auto group = blueprint_->group(hover_->cell);
+                preview_.emplace_back(target, group);
                 if (mirror_)
-                    if (const auto mirror = mirrored(target)) preview_.push_back(*mirror);
+                    if (const auto mirror = mirrored(target))
+                        preview_.emplace_back(*mirror, removing ? blueprint_->group(*mirror) : mirrorGroup(group, false));
             }
             previewErase_ = removing;
         }
@@ -1239,7 +1344,8 @@ void AircraftEditorScene::submitWorkshop(RenderQueue& queue) const
 {
     if (camera().position().y > -1.75f) queue.push_back({*platformGrid_, *material_, glm::mat4{1}, false});
     ControlSurfaces commands;
-    const bool animate = testing_ && structure_ && structure_->partCount() == partMeshes_.size();
+    const bool hasPivots = structure_ && structure_->partCount() == partMeshes_.size();
+    const bool animate = testing_ && hasPivots;
     if (animate)
     {
         const float phase = std::fmod(testTime_, 4.5f);
@@ -1251,43 +1357,63 @@ void AircraftEditorScene::submitWorkshop(RenderQueue& queue) const
     {
         if (!partMeshes_[part]) continue;
         glm::mat4 transform{1};
-        if (animate)
+        if (part > 0 && hasPivots)
         {
             const auto pivot = structure_->pivots()[part];
-            transform = glm::translate(glm::mat4{1}, pivot) * glm::mat4_cast(structure_->controlRotation(part, commands)) *
-                        glm::translate(glm::mat4{1}, -pivot);
+            const auto rotation = animate ? structure_->controlRotation(part, commands) :
+                previewRotation({PartKind::control, part - 1}, blueprint_->layout().controls[part - 1].rotation);
+            if (rotation != neutralPartRotation)
+                transform = glm::translate(glm::mat4{1}, pivot) * glm::mat4_cast(rotation) * glm::translate(glm::mat4{1}, -pivot);
         }
         const Material* material = material_.get();
         if (view_ == View::groups) material = part == 0 ? fixedMaterial_.get() : groupMaterials_[(part - 1) % groupMaterials_.size()].get();
-        else if ((tool_ == Tool::assign || tool_ == Tool::hinge) && selectedControl_ && part == *selectedControl_ + 1)
+        else if ((tool_ == Tool::assign || tool_ == Tool::hinge || (tool_ == Tool::rotate && panel_ == Panel::controls)) &&
+                 selectedControl_ && part == *selectedControl_ + 1)
             material = addMaterial_.get();
         queue.push_back({*partMeshes_[part], *material, transform, false});
     }
 
     const auto& layout = blueprint_->layout();
-    for (std::size_t i = 0; i < layout.engines.size(); ++i)
-    {
-        const auto& engine = layout.engines[i];
-        const auto pose = AirplaneMesh::engineTransform(blueprint_->mountPosition(engine.cell), engine.normal);
-        const auto& material = selectedEngine_ == i ? *addMaterial_ : *material_;
+    const auto submitEngine = [&](const EngineMount& engine, const Material& material) {
+        const auto pose = AirplaneMesh::engineTransform(blueprint_->mountPosition(engine.cell), engine);
         queue.push_back({*engineMeshes_[engine.kind == EngineKind::jet ? 1 : 0], material,
                          glm::translate(glm::mat4{1}, pose.position) * glm::mat4_cast(pose.rotation), false});
+    };
+    for (std::size_t i = 0; i < layout.engines.size(); ++i)
+    {
+        auto engine = layout.engines[i];
+        engine.rotation = previewRotation({PartKind::engine, i}, engine.rotation);
+        submitEngine(engine, selectedEngine_ == i ? *addMaterial_ : *material_);
     }
     for (std::size_t i = 0; i < layout.wheels.size(); ++i)
-        if (const auto hub = blueprint_->wheelHub(i))
+        if (blueprint_->wheelHub(i))
         {
+            const auto& mount = layout.wheels[i];
+            const auto rotation = previewRotation({PartKind::wheel, i}, mount.rotation);
+            const auto hub = blueprint_->mountPosition(mount.cell) + rotation * glm::vec3{0, -mount.strut, 0};
             const auto& material = selectedWheel_ == i ? *addMaterial_ : *material_;
-            queue.push_back({wheelMesh(layout.wheels[i].strut), material, glm::translate(glm::mat4{1}, *hub), false});
+            queue.push_back({wheelMesh(mount.strut), material, glm::translate(glm::mat4{1}, hub) * glm::mat4_cast(rotation), false});
         }
+    if (tool_ == Tool::engine && hover_ && blueprint_->mountable(hover_->cell) &&
+        layout.engines.size() < AircraftLayout::maxEngines &&
+        std::ranges::none_of(layout.engines, [&](const auto& engine) { return engine.cell == hover_->cell; }))
+        submitEngine({hover_->cell, hover_->normal, hover_->normal, engineKind_}, *addMaterial_);
 
-    const auto marker = [&](glm::vec3 center, const Material& material, float scale) {
-        queue.push_back({*markerMesh_, material, glm::scale(glm::translate(glm::mat4{1}, center), glm::vec3{scale}), false});
+    const auto marker = [&](glm::vec3 center, const Material& material, float scale, std::size_t group = 0) {
+        auto transform = glm::translate(glm::mat4{1}, center);
+        if (group && hasPivots && group < structure_->partCount())
+        {
+            const auto pivot = structure_->pivots()[group];
+            const auto rotation = layout.controls[group - 1].rotation;
+            transform = glm::translate(glm::mat4{1}, pivot + rotation * (center - pivot)) * glm::mat4_cast(rotation);
+        }
+        queue.push_back({*markerMesh_, material, glm::scale(transform, glm::vec3{scale}), false});
     };
-    for (const auto cell : preview_)
-        marker(blueprint_->center(cell), previewErase_ ? *eraseMaterial_ : *addMaterial_, previewErase_ ? 1.05f : 0.94f);
+    for (const auto& [cell, group] : preview_)
+        marker(blueprint_->center(cell), previewErase_ ? *eraseMaterial_ : *addMaterial_, previewErase_ ? 1.05f : 0.94f, group);
     if (boxStart_) marker(blueprint_->center(*boxStart_), boxErase_ ? *eraseMaterial_ : *addMaterial_, 1.3f);
     if (hingeStart_) marker(*hingeStart_, *addMaterial_, 1.3f);
-    if (hover_ && (tool_ == Tool::seat || tool_ == Tool::engine || tool_ == Tool::wheel || tool_ == Tool::hinge))
+    if (hover_ && (tool_ == Tool::seat || tool_ == Tool::wheel || tool_ == Tool::hinge))
         marker(blueprint_->center(hover_->cell) + hover_->normal * 0.06f, *addMaterial_, 1.1f);
 }
 
@@ -1331,6 +1457,7 @@ void AircraftEditorScene::drawButton(UiCanvas& canvas, const Button& button) con
         case Icon::seat: circle({5, 2.5f}, 1.6f); line({3, 5}, {4, 11}); line({4, 11}, {12, 11}); line({7, 6}, {8, 8}); line({8, 8}, {12, 8}); break;
         case Icon::engine: circle({7, 7}, 2.2f); line({1, 2}, {13, 12}); line({13, 2}, {1, 12}); break;
         case Icon::wheel: circle({7, 8}, 5); circle({7, 8}, 1.4f); break;
+        case Icon::rotate: circle({7, 7}, 5); line({11, 1}, {12, 6}); line({12, 6}, {7, 5}); break;
         case Icon::mirror: line({7, 1}, {7, 13}); line({5, 3}, {1, 10}); line({1, 10}, {5, 10}); line({9, 3}, {13, 10}); line({13, 10}, {9, 10}); break;
         case Icon::overlay: circle({7, 7}, 5); line({7, 1}, {7, 13}); line({1, 7}, {13, 7}); break;
         case Icon::test: line({1, 3}, {13, 3}); line({1, 10}, {13, 10}); line({5, 1}, {5, 5}); line({9, 8}, {9, 12}); break;
@@ -1474,7 +1601,7 @@ void AircraftEditorScene::drawPanel(UiCanvas& canvas, const Layout& placement) c
             text({panelX, y}, value, color);
             y += 17;
         };
-        row(format(data.mass < 100 ? "MASS     %.1f KG   %zu VOXELS" : "MASS     %.0f KG   %zu VOXELS", data.mass, data.voxels), massColor);
+        row(format(data.mass < 100 ? "DRY MASS %.1f KG   %zu VOXELS" : "DRY MASS %.0f KG   %zu VOXELS", data.mass, data.voxels), massColor);
         row(format("CG       X%+.2f Y%+.2f Z%+.2f", data.centerOfMass.x, data.centerOfMass.y, data.centerOfMass.z), massColor);
         row(format("INERTIA  P%.0f Y%.0f R%.0f", data.inertia[0][0], data.inertia[1][1], data.inertia[2][2]), muted);
         y += 6;
@@ -1560,6 +1687,17 @@ void AircraftEditorScene::drawPanel(UiCanvas& canvas, const Layout& placement) c
             text({panelX + panelWidth - statusSize.x - 6, y + 5}, status, color, 1.0f);
         }
     }
+    else if (panel_ == Panel::loadout)
+    {
+        const auto& loadout = layout.loadout;
+        heading({panelX, contentY + 4}, "AMMUNITION");
+        text({panelX, ammoAmountY}, format("%d / %d ROUNDS", loadoutCapacity_.loadedRounds(loadout),
+                                         loadoutCapacity_.maxRounds(loadout.ammo)), ink);
+        text({panelX, ammoAmountY + 50}, "FIXED FRAME BLOCKS SET AMMO SPACE", muted, 0.9f);
+        heading({panelX, fuelAmountY - 18}, "FUEL");
+        text({panelX, fuelAmountY}, format("%d / %d LITERS", loadoutCapacity_.loadedFuel(loadout), loadoutCapacity_.fuelLiters), ink);
+        text({panelX, fuelAmountY + 50}, "FRAME AND FIXED WINGS SET TANK SIZE", muted, 0.9f);
+    }
     else
     {
         float y = contentY;
@@ -1579,6 +1717,7 @@ void AircraftEditorScene::draw(UiCanvas& canvas, const RenderView& view) const
     const auto placement = layout({static_cast<float>(view.width), static_cast<float>(view.height)});
     canvas.setSize(placement.size);
     drawOverlay(canvas, view, placement);
+    drawGizmos(canvas, placement);
     const auto size = placement.size;
 
     canvas.rectangle({0, 0}, {size.x, topHeight}, backdrop);

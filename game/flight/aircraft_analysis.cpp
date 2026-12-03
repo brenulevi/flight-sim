@@ -1,6 +1,7 @@
 #include "aircraft_analysis.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -367,6 +368,13 @@ void AircraftAnalysis::liftingSurfaces(std::span<const DesignVoxel> voxels, floa
         root.area += carried;
     }
 
+    summarizeLift(model, horizontalSpan.y > horizontalSpan.x ? horizontalSpan.y - horizontalSpan.x : 0.0f);
+}
+
+void AircraftAnalysis::summarizeLift(AeroModel& model, float span)
+{
+    model.referenceArea = model.liftSlope = model.zeroLift = model.meanChord = 0;
+    model.span = span;
     // The tail flies in the main wing's downwash, which lowers its effective angle of attack.
     float wingArea = 0, wingZ = 0, wingChord = 0;
     for (const auto& strip : model.strips)
@@ -375,12 +383,12 @@ void AircraftAnalysis::liftingSurfaces(std::span<const DesignVoxel> voxels, floa
             wingArea += strip.area;
             wingZ += strip.center.z * strip.area;
         }
-    if (wingArea > 0 && horizontalSpan.y > horizontalSpan.x)
+    for (auto& strip : model.strips) strip.downwash = 0;
+    if (wingArea > 0 && span > 0)
     {
         wingZ /= wingArea;
-        const float wingSpan = horizontalSpan.y - horizontalSpan.x;
-        wingChord = wingArea / wingSpan;
-        const float wingAspect = std::max(wingSpan * wingSpan / wingArea, 1.0f);
+        wingChord = wingArea / span;
+        const float wingAspect = std::max(span * span / wingArea, 1.0f);
         const float gradient = std::clamp(2.0f * helmboldSlope(wingAspect) / (glm::pi<float>() * wingAspect), 0.0f, 0.6f);
         for (auto& strip : model.strips)
             if (strip.zeroLift == 0 && std::abs(strip.normal.y) > 0.5f && strip.center.z > wingZ + 0.6f * wingChord)
@@ -403,11 +411,7 @@ void AircraftAnalysis::liftingSurfaces(std::span<const DesignVoxel> voxels, floa
         model.zeroLift = zeroSum / model.referenceArea;
         model.criticalAlpha = criticalSum / model.referenceArea;
     }
-    if (horizontalSpan.y > horizontalSpan.x)
-    {
-        model.span = horizontalSpan.y - horizontalSpan.x;
-        model.meanChord = model.referenceArea / model.span;
-    }
+    if (span > 0) model.meanChord = model.referenceArea / span;
 }
 
 void AircraftAnalysis::bodyDrag(std::span<const DesignVoxel> voxels, float cellSize, AeroModel& model)
@@ -537,7 +541,7 @@ AircraftReport analyzeAircraft(const AircraftBlueprint& blueprint, const Aircraf
     for (const auto& fragment : separated.separate())
     {
         report.looseVoxels += fragment.voxels.count();
-        report.looseCenters.push_back(fragment.voxels.centroid());
+        report.looseCenters.push_back(structure.restPoint(fragment.part, fragment.voxels.centroid()));
     }
 
     char text[128];
@@ -627,7 +631,7 @@ AircraftReport analyzeAircraft(const AircraftBlueprint& blueprint, const Aircraf
     if (!layout.seat) warn("NO PILOT SEAT");
     if (layout.engines.empty()) warn("NO ENGINE - GLIDER");
     for (std::size_t i = 0; i < report.engines.size(); ++i)
-        if (report.engines[i].coreBlocks < 40) warn("ENGINE %zu NEEDS ENGINE BLOCKS NEAR ITS MOUNT", i + 1);
+        if (report.engines[i].coreBlocks < 40) warn("ENGINE %zu LOW POWER - ADD ENGINE BLOCKS NEAR MOUNT", i + 1);
     if (!layout.engines.empty() && report.thrustToWeight < 0.2f) warn("LOW THRUST TO WEIGHT %.2f", report.thrustToWeight);
     if (report.looseVoxels) warn("%zu VOXELS NOT CONNECTED", report.looseVoxels);
     if (report.neutralPoint && report.staticMargin < 0.0f) warn("UNSTABLE - CG BEHIND NEUTRAL POINT");

@@ -104,6 +104,26 @@ namespace
         environment.sky.skybox.reset();
         renderer.renderScene(interface, 64, 64);
         requirePixel({51, 102, 153, 255}, "Removing the skybox did not restore the solid background");
+
+        environment.sky.color = {0.6f, 0.7f, 0.8f};
+        environment.sky.intensity = 1.0f;
+        environment.sky.gradient.emplace();
+        const auto sun = scene.registry().create();
+        scene.registry().emplace<Transform>(sun, Transform{{0, 0, 0},
+            glm::quatLookAtRH(glm::normalize(glm::vec3{-1, -0.3f, 0}), {0, 1, 0})});
+        scene.registry().emplace<DirectionalLightComponent>(sun, glm::vec3{1});
+        scene.camera().lookAt(camera, camera + glm::vec3{-1, 0, 0});
+        renderer.renderScene(interface, 64, 64);
+        const auto awayFromSun = centerPixel();
+        scene.camera().lookAt(camera, camera + glm::vec3{1, 0, 0});
+        renderer.renderScene(interface, 64, 64);
+        require(centerPixel()[0] > awayFromSun[0] + 15, "Procedural sky did not follow the directional light");
+        scene.camera().lookAt(camera, camera + glm::vec3{0, 1, 0}, {0, 0, 1});
+        renderer.renderScene(interface, 64, 64);
+        requirePixel({61, 120, 184, 255}, "Procedural sky did not reach its zenith color");
+        glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+        require(std::abs(depth - 1.0f) < 0.0001f, "Procedural sky wrote into the depth buffer");
+
         auto invalidFaces = faces;
         invalidFaces[3] = {};
         bool rejected = false;

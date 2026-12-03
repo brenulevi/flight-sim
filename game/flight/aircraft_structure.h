@@ -29,7 +29,8 @@ struct AircraftVoxel
 // carries while it is plastically crushed; its crush energy is that force times its length.
 struct StructuralVoxel
 {
-    glm::vec3 center; // Aircraft-local, control surfaces at neutral.
+    glm::vec3 center; // Original voxel grid coordinates.
+    glm::vec3 restCenter; // Aircraft-local position at the authored neutral pose.
     glm::ivec3 cell;
     std::uint8_t part;
     std::uint8_t material;
@@ -51,7 +52,9 @@ public:
     bool stockAppearance() const { return stock_; }
     std::size_t partCount() const { return parts_.size(); }
     std::span<const glm::vec3> pivots() const { return pivots_; }
-    glm::vec3 hingeAxis(std::size_t part) const { return axes_.at(part); }
+    glm::vec3 hingeAxis(std::size_t part) const { return restRotation(part) * axes_.at(part); }
+    glm::quat restRotation(std::size_t part) const;
+    glm::vec3 restPoint(std::size_t part, glm::vec3 point) const;
     glm::quat controlRotation(std::size_t part, const ControlSurfaces& commands) const;
     std::vector<glm::quat> rotations(const ControlSurfaces& commands) const;
     std::size_t damageMaskSize() const { return damageMaskSize_; }
@@ -81,6 +84,8 @@ public:
     std::span<const EngineReport> engines() const { return engineReports_; }
     std::optional<glm::vec3> wheelHub(std::size_t wheel) const;
     std::size_t engineCore(std::size_t engine) const { return engines_.at(engine).core.size(); }
+    bool engineAttached(std::size_t engine) const;
+    std::optional<std::size_t> engineAt(const AircraftVoxel& voxel) const;
 
 private:
     struct EngineDesign

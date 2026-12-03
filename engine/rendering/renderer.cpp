@@ -32,6 +32,27 @@ namespace
     constexpr int pointShadowUnit = 4;
     constexpr float shadowNear = 0.1f;
 
+    void optional(Shader& shader, const char* name, int value)
+    { if (shader.hasUniform(name)) shader.setInt(name, value); }
+    void optional(Shader& shader, const char* name, float value)
+    { if (shader.hasUniform(name)) shader.setFloat(name, value); }
+    void optional(Shader& shader, const char* name, const glm::vec3& value)
+    { if (shader.hasUniform(name)) shader.setVec3(name, value); }
+    void optional(Shader& shader, const char* name, const glm::mat4& value)
+    { if (shader.hasUniform(name)) shader.setMat4(name, value); }
+
+    void applySkyGradient(Shader& shader, const SkySettings& sky, const glm::vec3& towardSun)
+    {
+        const bool gradientEnabled = sky.gradient.has_value() && !sky.skybox;
+        optional(shader, "skyGradientEnabled", static_cast<int>(gradientEnabled));
+        if (!gradientEnabled) return;
+        optional(shader, "skyHorizonColor", sky.color);
+        optional(shader, "skyZenithColor", sky.gradient->zenithColor);
+        optional(shader, "skySunGlow", sky.gradient->sunGlow);
+        optional(shader, "skySunDirection", towardSun);
+        optional(shader, "skyIntensity", sky.intensity);
+    }
+
     glm::mat4 lightView(const glm::vec3& position, const glm::vec3& direction)
     {
         const glm::vec3 up = std::abs(direction.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
@@ -70,12 +91,14 @@ struct Renderer::ShadowResources
 
 struct Renderer::WireframeResources
 {
-    Shader shader = Shader::fromFiles(ENGINE_SHADER_DIR "/wireframe.vert", ENGINE_SHADER_DIR "/wireframe.frag");
+    Shader shader = Shader::fromFiles(ENGINE_SHADER_DIR "/wireframe.vert", ENGINE_SHADER_DIR "/wireframe.frag",
+                                      ENGINE_SHADER_DIR "/atmosphere.glsl");
 };
 
 struct Renderer::SkyResources
 {
-    Shader shader = Shader::fromFiles(ENGINE_SHADER_DIR "/skybox.vert", ENGINE_SHADER_DIR "/skybox.frag");
+    Shader shader = Shader::fromFiles(ENGINE_SHADER_DIR "/skybox.vert", ENGINE_SHADER_DIR "/skybox.frag",
+                                      ENGINE_SHADER_DIR "/atmosphere.glsl");
     VertexArray array;
 };
 
@@ -119,58 +142,59 @@ void Renderer::beginFrame(int width, int height, const glm::vec3& clearColor)
     clear();
 }
 
-void Renderer::beginScene(const SceneEnvironment& environment, const SceneView& view)
+void Renderer::beginScene(const SceneEnvironment& environment, const SceneView& view, const glm::vec3& towardSun)
 {
     environment.validate();
     beginFrame(view.width, view.height, environment.sky.color);
-    if (!environment.sky.skybox) return;
+    const bool useSkybox = static_cast<bool>(environment.sky.skybox);
+    if (!useSkybox && !environment.sky.gradient) return;
     if (!sky_) sky_ = std::make_unique<SkyResources>();
 
     GLint program = 0, array = 0, activeTexture = 0, cubeTexture = 0;
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &array);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
-    glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &cubeTexture);
     const auto culling = glIsEnabled(GL_CULL_FACE);
     const auto blending = glIsEnabled(GL_BLEND);
-    const auto seamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    GLboolean seamless = GL_FALSE;
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
-    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     sky_->shader.use();
     // Camera rotation affects the sky; camera translation does not.
     sky_->shader.setMat4("inverseViewProjection", glm::inverse(view.projection * glm::mat4(glm::mat3(view.view))));
-    sky_->shader.setInt("skybox", 0);
-    sky_->shader.setFloat("rotationRadians", environment.sky.rotationRadians);
-    sky_->shader.setFloat("intensity", environment.sky.intensity);
-    environment.sky.skybox->bind(0);
+    sky_->shader.setInt("useSkybox", useSkybox);
+    applySkyGradient(sky_->shader, environment.sky, towardSun);
+    if (useSkybox)
+    {
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &cubeTexture);
+        seamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        sky_->shader.setInt("skybox", 0);
+        sky_->shader.setFloat("rotationRadians", environment.sky.rotationRadians);
+        sky_->shader.setFloat("intensity", environment.sky.intensity);
+        environment.sky.skybox->bind(0);
+    }
     sky_->array.bind();
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, static_cast<GLuint>(cubeTexture));
-    glActiveTexture(static_cast<GLenum>(activeTexture));
+    if (useSkybox)
+    {
+        glBindTexture(GL_TEXTURE_CUBE_MAP, static_cast<GLuint>(cubeTexture));
+        glActiveTexture(static_cast<GLenum>(activeTexture));
+        if (!seamless) glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    }
     glBindVertexArray(static_cast<GLuint>(array));
     glUseProgram(static_cast<GLuint>(program));
     if (culling) glEnable(GL_CULL_FACE);
     if (blending) glEnable(GL_BLEND);
-    if (!seamless) glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
 }
 
 namespace
 {
-    void optional(Shader& shader, const char* name, int value)
-    { if (shader.hasUniform(name)) shader.setInt(name, value); }
-    void optional(Shader& shader, const char* name, float value)
-    { if (shader.hasUniform(name)) shader.setFloat(name, value); }
-    void optional(Shader& shader, const char* name, const glm::vec3& value)
-    { if (shader.hasUniform(name)) shader.setVec3(name, value); }
-    void optional(Shader& shader, const char* name, const glm::mat4& value)
-    { if (shader.hasUniform(name)) shader.setMat4(name, value); }
-
     bool visible(const RenderItem& item, const glm::mat4& matrix)
     {
         if (!item.bounds) return true;
@@ -202,13 +226,20 @@ namespace
     bool enabled(const glm::vec3& color) { return glm::any(glm::greaterThan(color, glm::vec3{0})); }
 }
 
-void Renderer::applyEnvironment(Shader& shader, const SceneEnvironment& environment) const
+void Renderer::applyEnvironment(Shader& shader, const SceneEnvironment& environment, const glm::vec3& towardSun) const
 {
     optional(shader, "ambientLight", environment.ambientLight);
     optional(shader, "fogEnabled", static_cast<int>(environment.fog.enabled));
     optional(shader, "fogColor", environment.fog.color);
     optional(shader, "fogStart", environment.fog.start);
     optional(shader, "fogEnd", environment.fog.end);
+    optional(shader, "fogHeightDensity", environment.fog.height ? environment.fog.height->density : 0.0f);
+    if (environment.fog.height)
+    {
+        optional(shader, "fogBaseHeight", environment.fog.height->baseHeight);
+        optional(shader, "fogScaleHeight", environment.fog.height->scaleHeight);
+    }
+    applySkyGradient(shader, environment.sky, towardSun);
 }
 
 void Renderer::draw(const Mesh& mesh) const
@@ -309,7 +340,8 @@ void Renderer::renderScene(std::span<const RenderItem> objects, const SceneLight
     shadows.offsetFactor = directional.shadows.offsetFactor;
     shadows.offsetUnits = directional.shadows.offsetUnits;
 
-    beginScene(environment, view);
+    const auto towardSun = -glm::normalize(directional.direction);
+    beginScene(environment, view, towardSun);
     if (shadows.directional) shadows.directional->bind(directionalShadowUnit);
     if (shadows.spot) shadows.spot->bind(spotShadowUnit);
     if (shadows.point) shadows.point->bind(pointShadowUnit);
@@ -329,8 +361,8 @@ void Renderer::renderScene(std::span<const RenderItem> objects, const SceneLight
             optional(shader, "directionalViewProjection", directionalVP);
             optional(shader, "spotViewProjection", spotVP);
             optional(shader, "cameraPosition", view.cameraPosition);
-            applyEnvironment(shader, environment);
-            optional(shader, "directionalLight.direction", glm::normalize(directional.direction));
+            applyEnvironment(shader, environment, towardSun);
+            optional(shader, "directionalLight.direction", -towardSun);
             optional(shader, "directionalLight.color", directional.color);
             optional(shader, "spotLight.position", spot.position);
             optional(shader, "spotLight.direction", glm::normalize(spot.direction));
@@ -354,7 +386,7 @@ void Renderer::renderScene(std::span<const RenderItem> objects, const SceneLight
         shader.use();
         shader.setMat4("viewProjection", viewProjection);
         shader.setVec3("cameraPosition", view.cameraPosition);
-        applyEnvironment(shader, environment);
+        applyEnvironment(shader, environment, towardSun);
         glDepthMask(GL_FALSE);
         glEnable(GL_POLYGON_OFFSET_LINE);
         glPolygonOffset(-1, -1);

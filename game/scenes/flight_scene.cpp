@@ -17,9 +17,11 @@ FlightScene::FlightScene(WorldMode mode, std::string_view address, std::uint16_t
     if (mode == WorldMode::host) host_.emplace(world_, port, true, feed);
     if (mode == WorldMode::client) client_.emplace(world_, address, port, feed);
     environment_.ambientLight = glm::vec3{0.48f};
-    environment_.sky.color = {0.62f, 0.76f, 0.87f};
+    environment_.sky.color = {0.71f, 0.82f, 0.89f};
+    environment_.sky.gradient.emplace();
     const float fogEnd = TerrainStreamer::viewDistance;
-    environment_.fog = {true, environment_.sky.color, fogEnd * 0.55f, fogEnd};
+    environment_.fog = {true, environment_.sky.color, fogEnd * 0.55f, fogEnd,
+                        HeightFogSettings{.baseHeight = Airfield::elevation, .scaleHeight = 260.0f, .density = 0.00034f}};
     sun_ = entities_.create();
     entities_.emplace<Transform>(sun_, Transform{glm::vec3{0},
         glm::quatLookAtRH(glm::normalize(glm::vec3{0.72f, -0.55f, 0.42f}), glm::vec3{0, 1, 0})});

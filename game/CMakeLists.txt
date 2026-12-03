@@ -3,6 +3,7 @@ add_library(mine-flight-game STATIC
     scenes/flight_scene.cpp
     scenes/main_menu_scene.cpp
     scenes/aircraft_editor_scene.cpp
+    scenes/aircraft_editor_gizmos.cpp
     scenes/sandbox_scene.cpp
     flight/aircraft_instance.cpp
     flight/aircraft_blueprint.cpp

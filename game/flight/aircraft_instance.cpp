@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include "aircraft_blueprint.h"
 #include "airplane_mesh.h"
 #include "flight_math.h"
 #include "frame_trace.h"
@@ -13,6 +14,7 @@
 namespace
 {
     constexpr BodyProperties bodyProperties{.friction=0.65f,.restitution=0,.damping=0,.reportDynamicImpacts=true};
+    constexpr int stockFlightFuelLiters = 24;
 
 }
 
@@ -21,6 +23,17 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
                                    const AircraftBlueprint* blueprint)
     : entities_(entities),physics_(physics),terrain_(terrain),structure_(blueprint),crush_(terrain),runwayStart_(runwayStart)
 {
+    const auto& layout = structure_.layout();
+    startingFuelLiters_ = blueprint ? blueprint->loadoutCapacity().loadedFuel(layout.loadout) : stockFlightFuelLiters;
+    for (std::size_t i = 0; i < layout.engines.size(); ++i)
+    {
+        const auto& mount = layout.engines[i];
+        const auto pose = AirplaneMesh::engineTransform(structure_.engines()[i].mount, mount);
+        enginePoses_.push_back(pose);
+        const auto& grid = AirplaneMesh::engineHousingVoxels(mount.kind);
+        const auto extent = glm::max(glm::abs(grid.origin()), glm::abs(grid.origin() + glm::vec3(grid.size()) * grid.cellSize()));
+        projectileRadius_ = std::max(projectileRadius_, glm::length(pose.position) + glm::length(extent));
+    }
     const auto parts = structure_.partCount();
     const auto pivots = structure_.pivots();
     const bool smooth = material && structure_.stockAppearance();
@@ -43,7 +56,9 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
             else if (structure_.part(i).count()) originalMeshes_[i] = AirplaneMesh::uploadVoxels(structure_.part(i), -pivots[i]);
         }
     entity_ = create(originalMeshes_[0], entt::null, glm::vec3{0});
-    entities_.emplace<Aircraft>(entity_).aim = directionFromAngles(-0.5f, 0);
+    auto& aircraft = entities_.emplace<Aircraft>(entity_);
+    aircraft.aim = directionFromAngles(-0.5f, 0);
+    aircraft.fuelLiters = startingFuelLiters_;
     if (smooth)
         for (std::size_t i = 0; i < 2; ++i)
             stockWings_.push_back(create(meshes->wing(i), entity_, AirplaneMesh::wingCenters[i]));
@@ -51,11 +66,10 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
         surfaces_.push_back(create(originalMeshes_[i], entity_, pivots[i]));
     if (material)
     {
-        const auto& layout = structure_.layout();
         for (std::size_t i = 0; i < layout.engines.size(); ++i)
         {
             const auto& mount = layout.engines[i];
-            const auto pose = AirplaneMesh::engineTransform(structure_.engines()[i].mount, mount.normal);
+            const auto& pose = enginePoses_[i];
             const auto model = create(AirplaneMesh::engine(mount.kind), entity_, pose.position);
             entities_.get<Transform>(model) = pose;
             engineModels_.push_back(model);
@@ -68,25 +82,27 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
         voxelDebris_.emplace();
         emitter_ = entities_.create();
         entities_.emplace<ParticleEmitter>(emitter_, voxelDebris_->system());
-        engineSmoke_ = std::make_shared<ParticleSystem>(256);
-        smokeEmitter_ = entities_.create();
-        entities_.emplace<ParticleEmitter>(smokeEmitter_, engineSmoke_);
-        smokeRandom_.seed(entt::to_integral(entity_) + 1u);
+        engineParticles_ = std::make_shared<ParticleSystem>(512);
+        engineEmitter_ = entities_.create();
+        entities_.emplace<ParticleEmitter>(engineEmitter_, engineParticles_);
+        particleRandom_.seed(entt::to_integral(entity_) + 1u);
     }
     for (std::size_t i = 0; i < parts; ++i) meshedCounts_[i] = structure_.part(i).count();
     if (simulated)
     {
-        physics_.attachCompound(entity_,structure_.colliders(),structure_.mass(),bodyProperties);
+        const auto boxes = structure_.colliders();
+        for (const auto& box : boxes) projectileRadius_ = std::max(projectileRadius_, glm::length(box.center) + glm::length(box.halfExtents));
+        physics_.attachCompound(entity_,boxes,structure_.mass(),bodyProperties);
         reset();
     }
-    else structure_.updateAircraft(state());
+    else structure_.updateAircraft(aircraft);
 }
 
 AircraftInstance::~AircraftInstance()
 {
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     if (emitter_ != entt::null) entities_.destroy(emitter_);
-    if (smokeEmitter_ != entt::null) entities_.destroy(smokeEmitter_);
+    if (engineEmitter_ != entt::null) entities_.destroy(engineEmitter_);
     for (const auto model : engineModels_) entities_.destroy(model);
     for (const auto wheel : wheels_) entities_.destroy(wheel);
     for (const auto surface : surfaces_) entities_.destroy(surface);
@@ -113,7 +129,8 @@ void AircraftInstance::setReplicaPose(const BodyState& body)
         for (std::size_t i = 0; i < state().wheelCount; ++i)
         {
             const auto hub = body.transform.position + body.transform.rotation * state().gearHubs[i];
-            gearCompression_[i] = std::clamp(terrain_.heightAt(hub.x, hub.z) - hub.y + LandingGear::tireRadius,
+            const auto reach = LandingGear::tireGroundReach(state(), i, body.transform.rotation);
+            gearCompression_[i] = std::clamp(terrain_.heightAt(hub.x, hub.z) - hub.y + reach,
                                              0.0f, LandingGear::maxCompression);
         }
     }
@@ -122,10 +139,13 @@ void AircraftInstance::setReplicaPose(const BodyState& body)
 
 void AircraftInstance::restoreStructure()
 {
+    breakupBody_.reset();
     if (voxelDebris_) voxelDebris_->clear();
-    if (engineSmoke_) engineSmoke_->clear();
+    if (engineParticles_) engineParticles_->clear();
     previousSmokeOrigin_.reset();
     smokeCredit_ = 0;
+    fuelParticleCredit_.fill(0);
+    state().leakingEngines = 0;
     structure_.reset();
     voxelAirframe_ = false;
     for (std::size_t i = 0; i < structure_.partCount(); ++i)
@@ -148,23 +168,29 @@ void AircraftInstance::resetReplica() { restoreStructure(); }
 void AircraftInstance::updateVisualEffects(float seconds)
 {
     if (voxelDebris_) voxelDebris_->step(seconds, terrain_);
-    if (!engineSmoke_ || seconds <= 0) return;
-    if (!engineSmoke_->particles().empty()) engineSmoke_->update(seconds);
+    if (!engineParticles_ || seconds <= 0) return;
+    if (!engineParticles_->particles().empty()) engineParticles_->update(seconds);
 
     constexpr float smokeThreshold = 0.60f;
     const auto& aircraft = state();
     // A wrecked engine keeps burning; only a design without engines never smokes.
     const bool missingEngine = aircraft.aero.engines.empty();
     const float severity = std::clamp(1.0f - aircraft.integrity.engine / smokeThreshold, 0.0f, 1.0f);
-    if (missingEngine || !(severity > 0) || aircraft.obliterated || !entities_.get<MeshRenderer>(entity_).visible)
+    const bool visible = !aircraft.obliterated && entities_.get<MeshRenderer>(entity_).visible;
+    const bool smoking = visible && !missingEngine && severity > 0;
+    const bool leaking = visible && aircraft.fuelLeakLitersPerSecond() > 0;
+    if (!smoking)
     {
         smokeCredit_ = 0;
         previousSmokeOrigin_.reset();
-        return;
     }
+    if (!leaking) fuelParticleCredit_.fill(0);
+    if (!smoking && !leaking) return;
 
     const auto* replica = entities_.try_get<ReplicatedVehiclePose>(entity_);
     const auto body = replica ? replica->body : physics_.bodyState(entity_);
+    if (leaking) emitFuelLeak(body, seconds);
+    if (!smoking) return;
     const auto& pose = body.transform;
     const auto smokePoint = aircraft.thrustMount.value_or(glm::vec3{0, 0.52f, -3.15f});
     const auto origin = pose.position + pose.rotation * smokePoint;
@@ -178,7 +204,7 @@ void AircraftInstance::updateVisualEffects(float seconds)
         smokeCredit_ -= 1.0f;
         // Spread puffs along the engine's path between frames.
         const float timeAgo = smokeCredit_ / rate;
-        const float drift = 2.0f * variation(smokeRandom_) - 1.0f;
+        const float drift = 2.0f * variation(particleRandom_) - 1.0f;
         const float shade = std::lerp(0.42f, 0.13f, severity);
         ParticleSpawn puff;
         puff.position = glm::mix(origin, previous, timeAgo / seconds);
@@ -186,14 +212,47 @@ void AircraftInstance::updateVisualEffects(float seconds)
         puff.position += puff.velocity * timeAgo;
         puff.acceleration = {0, 1.4f, 0};
         puff.color = {shade, shade, shade, std::lerp(0.28f, 0.78f, severity)};
-        puff.radius = (0.45f + 0.30f * severity) * (0.8f + 0.4f * variation(smokeRandom_));
+        puff.radius = (0.45f + 0.30f * severity) * (0.8f + 0.4f * variation(particleRandom_));
         puff.endRadius = std::lerp(1.3f, 3.1f, severity);
         puff.lifetime = std::lerp(1.3f, 2.7f, severity);
         puff.drag = 0.55f;
         puff.fadeIn = 0.06f;
-        puff.seed = 91.0f * variation(smokeRandom_);
+        puff.seed = 91.0f * variation(particleRandom_);
         puff.shape = ParticleShape::Cloud;
-        engineSmoke_->emit(puff);
+        engineParticles_->emit(puff);
+    }
+}
+
+void AircraftInstance::emitFuelLeak(const BodyState& body, float seconds)
+{
+    constexpr float dropletsPerSecond = 48.0f;
+    const auto& pose = body.transform;
+    std::uniform_real_distribution<float> spread(-1.0f, 1.0f);
+    for (std::size_t i = 0; i < enginePoses_.size(); ++i)
+    {
+        if (!(state().leakingEngines & (1u << i))) continue;
+        const auto& engine = enginePoses_[i];
+        const auto rotation = pose.rotation * engine.rotation;
+        const auto outlet = engine.position + engine.rotation * glm::vec3{0, -0.30f, -0.35f};
+        const auto arm = pose.rotation * (outlet - body.centerOfMass);
+        const auto origin = pose.position + pose.rotation * outlet;
+        const auto velocity = body.linearVelocity + glm::cross(body.angularVelocity, arm);
+        auto& credit = fuelParticleCredit_[i];
+        credit += dropletsPerSecond * std::min(seconds, 0.1f);
+        while (credit >= 1.0f)
+        {
+            credit -= 1.0f;
+            const float timeAgo = credit / dropletsPerSecond;
+            ParticleSpawn drop;
+            drop.velocity = velocity + rotation * glm::vec3{1.2f * spread(particleRandom_), -2.6f, 3.0f};
+            drop.position = origin + (drop.velocity - velocity) * timeAgo;
+            drop.color = {0.43f, 0.79f, 0.97f, 0.9f};
+            drop.radius = 0.09f + 0.035f * spread(particleRandom_);
+            drop.endRadius = 0.025f;
+            drop.lifetime = 0.85f + 0.15f * spread(particleRandom_);
+            drop.drag = 1.8f;
+            engineParticles_->emit(drop);
+        }
     }
 }
 
@@ -231,10 +290,13 @@ void AircraftInstance::reset()
     for (const auto& debris : debris_) entities_.destroy(debris.entity);
     debris_.clear();
     restoreStructure();
-    if (aircraft.obliterated) physics_.attachCompound(entity_,structure_.colliders(),structure_.mass(),bodyProperties);
-    else physics_.replaceCompound(entity_,structure_.colliders(),structure_.mass());
+    const bool needsBody = aircraft.obliterated;
     aircraft=Aircraft{};
+    aircraft.fuelLiters = startingFuelLiters_;
     structure_.updateAircraft(aircraft);
+    if (needsBody) physics_.attachCompound(entity_,structure_.colliders(),aircraft.currentMass,bodyProperties);
+    else physics_.replaceCompound(entity_,structure_.colliders(),aircraft.currentMass);
+    if (aircraft.fuelLiters.value_or(1.0) == 0.0) aircraft.enginePower = 0.0f;
     aircraft.aim=directionFromAngles(heading,0);
     const auto yaw=glm::angleAxis(-heading,glm::vec3{0,1,0});
     const auto trim=glm::angleAxis(glm::radians(1.8f),glm::vec3{1,0,0});
@@ -249,8 +311,10 @@ void AircraftInstance::reset()
             if (std::ranges::any_of(hubs, [&](const auto& hub) {
                 return terrain_.heightAt(Airfield::centerX + hub.x, z + hub.z) != Airfield::elevation;
             })) continue;
-            const float wheelY = std::ranges::min(hubs, {}, &glm::vec3::y).y;
-            spawn = {{Airfield::centerX, Airfield::elevation - wheelY + LandingGear::tireRadius - 0.07f, z}};
+            float contactY = hubs[0].y - LandingGear::tireGroundReach(aircraft, 0, neutralPartRotation);
+            for (std::size_t i = 1; i < hubs.size(); ++i)
+                contactY = std::min(contactY, hubs[i].y - LandingGear::tireGroundReach(aircraft, i, neutralPartRotation));
+            spawn = {{Airfield::centerX, Airfield::elevation - contactY - 0.07f, z}};
             speed = 0.0f;
             aircraft.aim = {0, 0, -1};
             aircraft.throttle = aircraft.enginePower = 0.0f;
@@ -306,6 +370,11 @@ std::optional<VoxelHit> AircraftInstance::traceProjectile(glm::vec3 start, glm::
     const auto a = glm::conjugate(previous.transform.rotation) * (start-previous.transform.position);
     const auto b = glm::conjugate(current.transform.rotation) * (end-current.transform.position);
     std::optional<VoxelHit> nearest;
+    if (const auto engine = traceEngineHousing(a, b))
+    {
+        nearest = engine->second;
+        nearest->normal = current.transform.rotation * nearest->normal;
+    }
     const auto parts = rotations();
     for (std::size_t i = 0; i < parts.size(); ++i)
     {
@@ -319,9 +388,28 @@ std::optional<VoxelHit> AircraftInstance::traceProjectile(glm::vec3 start, glm::
     return nearest;
 }
 
+std::optional<std::pair<std::size_t, VoxelHit>> AircraftInstance::traceEngineHousing(glm::vec3 start, glm::vec3 end) const
+{
+    std::optional<std::pair<std::size_t, VoxelHit>> nearest;
+    for (std::size_t i = 0; i < enginePoses_.size(); ++i)
+    {
+        if (!structure_.engineAttached(i) || state().aero.engines[i].health <= 0) continue;
+        const auto& pose = enginePoses_[i];
+        const auto inverse = glm::conjugate(pose.rotation);
+        const auto kind = structure_.layout().engines[i].kind;
+        const auto& housing = AirplaneMesh::engineHousingVoxels(kind);
+        auto hit = housing.trace(inverse * (start - pose.position), inverse * (end - pose.position));
+        if (!hit || (nearest && hit->fraction >= nearest->second.fraction)) continue;
+        hit->normal = pose.rotation * hit->normal;
+        nearest = std::pair{i, *hit};
+    }
+    return nearest;
+}
+
 void AircraftInstance::projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius)
 {
-    if (state().obliterated) return;
+    auto& aircraft = state();
+    if (aircraft.obliterated) return;
     const auto body = physics_.bodyState(entity_);
     const auto centerOfMass = body.transform.position+body.transform.rotation*body.centerOfMass;
     const auto relative = velocity-body.linearVelocity-glm::cross(body.angularVelocity,point-centerOfMass);
@@ -329,10 +417,26 @@ void AircraftInstance::projectileImpact(glm::vec3 point, glm::vec3 normal, glm::
     // Small arms chip a local volume. Higher-energy ammunition can use the same
     // path with a larger profile; repeated cuts can sever spars or control surfaces.
     const float radius = std::clamp(cutRadius*std::sqrt(energy/2888.0f),0.06f,0.65f);
-    const auto local = glm::conjugate(body.transform.rotation)*(point-body.transform.position);
+    const auto inverse = glm::conjugate(body.transform.rotation);
+    const auto local = inverse * (point - body.transform.position);
+    // Recover the contacted component at the swept hit point, even when the cut misses voxel centers.
+    const auto offset = inverse * normal * 0.002f;
+    const auto engine = traceEngineHousing(local + offset, local - offset);
+    const auto& frame = structure_.part(0);
+    const auto frameHit = frame.trace(local + offset, local - offset);
+    const auto puncture = [&](std::optional<std::size_t> index) {
+        if (index) aircraft.leakingEngines |= static_cast<std::uint8_t>(1u << *index);
+    };
+    if (aircraft.fuelLiters.value_or(0.0) > 0.0)
+    {
+        if (engine) puncture(engine->first);
+        else if (frameHit) puncture(structure_.engineAt({frame.center(frameHit->cell), frame.get(frameHit->cell), 0}));
+    }
     const auto parts = rotations();
     const auto chips = cutVoxels(local,radius,parts);
-    if (chips.empty()) return;
+    if (aircraft.fuelLiters.value_or(0.0) > 0.0)
+        for (const auto& chip : chips) puncture(structure_.engineAt(chip));
+    if (chips.empty() && !engine) return;
     // Absorb the round's relative momentum at the impact point, including torque.
     const auto properties = physics_.massProperties(entity_);
     const auto impulse = relative*mass;
@@ -347,8 +451,8 @@ bool AircraftInstance::collisionImpact(glm::vec3 localPoint, glm::vec3 normal, f
     if (state().obliterated || energy < damageThreshold) return false;
     // Scale the volume of the cut with the energy absorbed by this airframe.
     const float radius = std::min(0.45f * std::cbrt(energy / 12000.0f), 2.5f);
-    // Compound colliders use the undeformed voxel grid, including the control surfaces.
-    const std::vector<glm::quat> colliderRotations(structure_.partCount(), glm::quat{1,0,0,0});
+    // Compound colliders hold the surfaces at their neutral pose.
+    const auto colliderRotations = structure_.rotations({});
     const auto chips = cutVoxels(localPoint,radius,colliderRotations);
     if (chips.empty()) return false;
     if (voxelDebris_)
@@ -439,7 +543,7 @@ void AircraftInstance::removeVoxels(std::span<const std::size_t> indices, const 
         if (structure_.remove(voxel.part,voxel.cell))
         {
             chips.push_back({voxel.center,voxel.material,voxel.part});
-            centroid+=voxel.center;
+            centroid+=voxel.restCenter;
         }
         crush_.kill(index);
     }
@@ -450,14 +554,22 @@ void AircraftInstance::removeVoxels(std::span<const std::size_t> indices, const 
     // Crushed material is pushed back out of the ground along the contact normal.
     const auto impact=impact_ ? StaticImpact{centroid,impact_->normal,impact_->closingSpeed,impact_->velocity}
                               : StaticImpact{centroid,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-    if (voxelDebris_) voxelDebris_->emit(chips,body,impact,rotations(), structure_.pivots());
+    if (voxelDebris_) voxelDebris_->emit(chips,body,impact,rotations(), structure_.pivots(),true);
 }
 
 void AircraftInstance::syncCollider()
 {
     colliderDirty_=false;
     if (!structure_.count()) return;
-    physics_.replaceCompound(entity_,structure_.colliders(),std::max(1.0f,structure_.mass()));
+    auto& aircraft = state();
+    const float dryMass = std::max(1.0f, structure_.mass());
+    const auto bodyMass = static_cast<float>(dryMass + aircraft.fuelMass());
+    physics_.replaceCompound(entity_, structure_.colliders(), bodyMass);
+    if (aircraft.fuelLiters)
+    {
+        aircraft.aero.mass = dryMass;
+        aircraft.currentMass = bodyMass;
+    }
 }
 
 void AircraftInstance::commitDamage()
@@ -560,19 +672,20 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
     {
         const float speed=glm::length(body.linearVelocity);
         const StaticImpact impact=impact_ ? *impact_ : StaticImpact{body.transform.position,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-        voxelDebris_->emit(chips,body,impact,rotations(), structure_.pivots());
+        voxelDebris_->emit(chips,body,impact,rotations(), structure_.pivots(),impact_.has_value());
     }
 }
 
 void AircraftInstance::obliterate(const BodyState& body, std::vector<AircraftFragment> fragments)
 {
+    breakupBody_=body;
     // The aircraft breaks apart: large pieces (tail, wings, cabin) stay rigid wreckage,
     // only small leftovers are scattered as voxels.
     spawnFragments(fragments,body);
     const auto voxels=structure_.obliterate();
     const float speed=glm::length(body.linearVelocity);
     const StaticImpact impact=impact_ ? *impact_ : StaticImpact{body.transform.position,{0,1,0},std::min(speed,20.0f),body.linearVelocity};
-    if (voxelDebris_) voxelDebris_->emit(voxels,body,impact,rotations(), structure_.pivots());
+    if (voxelDebris_) voxelDebris_->emit(voxels,body,impact,rotations(), structure_.pivots(),impact_.has_value());
     // Too little structure is left to be a rigid body: no collider or aerodynamics remain.
     entities_.get<Transform>(entity_)=body.transform;
     physics_.detachBody(entity_);
@@ -621,7 +734,7 @@ void AircraftInstance::animate()
     {
         auto& wheel = entities_.get<Transform>(wheels_[i]);
         wheel.position = aircraft.gearHubs[i] + glm::vec3{0, gearCompression_[i], 0};
-        wheel.rotation = glm::angleAxis(aircraft.steerableGear & (1u << i) ? -steering : 0.0f, glm::vec3{0, 1, 0});
+        wheel.rotation = LandingGear::wheelRotation(aircraft, i, steering);
         entities_.get<MeshRenderer>(wheels_[i]).visible = shown && !(aircraft.failedGear & (1u << i));
     }
 }

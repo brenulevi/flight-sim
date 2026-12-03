@@ -80,6 +80,13 @@ namespace
                 "The aircraft did not reach rotation speed on the runway");
         aircraft.manualPitch = 1.0f;
         aircraft.keyboardSteering = true;
+        // Release full elevator as soon as the nose reaches the climb attitude.
+        const float climbPitch = std::sin(glm::radians(7.0f));
+        for (int i = 0; i < 60 && (flight.body().transform.rotation * glm::vec3{0, 0, -1}).y < climbPitch; ++i)
+            flight.frame();
+        aircraft.manualPitch = 0.0f;
+        aircraft.keyboardSteering = false;
+        aircraft.aim = flight.body().transform.rotation * glm::vec3{0, 0, -1};
         for (int i = 0; i < 3 * 60 && flight.body().transform.position.y < Airfield::elevation + 4.0f; ++i) flight.frame();
         const auto lifted = flight.body();
         require(!aircraft.grounded && lifted.transform.position.y >= Airfield::elevation + 4.0f && lifted.linearVelocity.y > 0 &&

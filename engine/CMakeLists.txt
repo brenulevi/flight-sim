@@ -56,6 +56,6 @@ add_library(engine-entry STATIC entry_point.cpp)
 target_link_libraries(engine-entry PUBLIC engine)
 
 foreach(shader IN ITEMS shadow.vert shadow.frag point_shadow.frag skybox.vert skybox.frag wireframe.vert wireframe.frag
-                        ui.vert ui.frag particles.vert particles.frag)
+                        atmosphere.glsl ui.vert ui.frag particles.vert particles.frag)
     configure_file("assets/shaders/${shader}" "shaders/${shader}" COPYONLY)
 endforeach()

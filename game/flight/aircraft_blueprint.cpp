@@ -11,16 +11,37 @@
 #include <glm/geometric.hpp>
 
 #include "airplane_mesh.h"
+#include "aircraft_weapon.h"
 #include "landing_gear.h"
 
 namespace
 {
-    constexpr auto currentHeader = "MINEFLIGHT-AIRCRAFT 4";
+    constexpr auto currentHeader = "MINEFLIGHT-AIRCRAFT 6";
+    constexpr auto loadoutHeader = "MINEFLIGHT-AIRCRAFT 5";
+    constexpr auto componentHeader = "MINEFLIGHT-AIRCRAFT 4";
+
+    struct StorageCells { int frame = 0; int wing = 0; };
+
+    StorageCells storageCells(const AircraftBlueprint& blueprint)
+    {
+        StorageCells counts;
+        blueprint.forEachVoxel([&](glm::ivec3, std::uint8_t voxel, std::uint8_t group) {
+            if (group != 0) return;
+            if (voxelBlock(voxel) == BlockType::frame) ++counts.frame;
+            if (voxelBlock(voxel) == BlockType::wing) ++counts.wing;
+        });
+        return counts;
+    }
 
     bool unitDirection(glm::vec3 direction)
     {
         return std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z) &&
                std::abs(glm::length(direction) - 1.0f) < 1e-3f;
+    }
+
+    bool unitRotation(glm::quat rotation)
+    {
+        return std::abs(glm::dot(rotation, rotation) - 1.0f) < 1e-3f;
     }
 
     // Stock part 0 contains the engine bay and the tail surfaces as well as the cabin.
@@ -192,6 +213,29 @@ std::size_t AircraftBlueprint::count() const
     return total;
 }
 
+AircraftLoadoutCapacity AircraftBlueprint::loadoutCapacity() const
+{
+    static const int stockFrame = std::max(1, storageCells(stock()).frame);
+    const auto cells = storageCells(*this);
+    AircraftLoadoutCapacity capacity;
+    // Each 10 cm cell represents one liter of volume. Allow a small share for tanks.
+    capacity.fuelLiters = (cells.frame + cells.wing) / 32;
+    for (std::size_t i = 0; i < capacity.ammoRounds.size(); ++i)
+    {
+        const auto& preset = aircraftAmmoPresets[i];
+        capacity.ammoRounds[i] = static_cast<int>(static_cast<std::int64_t>(cells.frame) * aircraftWeapon.ammunition *
+                                                  preset.capacityPercent / (stockFrame * 100));
+    }
+    return capacity;
+}
+
+void AircraftBlueprint::setLoadout(const AircraftLoadout& loadout)
+{
+    if (loadout.ammo >= AircraftAmmo::count || loadout.rounds.value_or(0) < 0 || loadout.fuelLiters.value_or(0) < 0)
+        throw std::invalid_argument("Invalid aircraft loadout");
+    layout_.loadout = loadout;
+}
+
 std::optional<std::pair<glm::ivec3, glm::ivec3>> AircraftBlueprint::bounds() const
 {
     std::optional<std::pair<glm::ivec3, glm::ivec3>> result;
@@ -304,7 +348,7 @@ ControlGroup& AircraftBlueprint::control(std::size_t index)
 bool AircraftBlueprint::addEngine(const EngineMount& engine)
 {
     if (layout_.engines.size() >= AircraftLayout::maxEngines || !mountable(engine.cell) ||
-        !unitDirection(engine.direction) || !unitDirection(engine.normal)) return false;
+        !unitDirection(engine.direction) || !unitDirection(engine.normal) || !unitRotation(engine.rotation)) return false;
     layout_.engines.push_back(engine);
     stock_ = false;
     return true;
@@ -327,7 +371,7 @@ EngineMount& AircraftBlueprint::engine(std::size_t index)
 bool AircraftBlueprint::addWheel(const WheelMount& wheel)
 {
     if (layout_.wheels.size() >= AircraftLayout::maxWheels || !mountable(wheel.cell) ||
-        !(wheel.strut >= 0.2f && wheel.strut <= 2.5f)) return false;
+        !(wheel.strut >= 0.2f && wheel.strut <= 2.5f) || !unitRotation(wheel.rotation)) return false;
     layout_.wheels.push_back(wheel);
     stock_ = false;
     return true;
@@ -351,7 +395,7 @@ std::optional<glm::vec3> AircraftBlueprint::wheelHub(std::size_t index) const
 {
     const auto& mount = layout_.wheels.at(index);
     if (!mountable(mount.cell)) return std::nullopt;
-    return mountPosition(mount.cell) - glm::vec3{0, mount.strut, 0};
+    return mountPosition(mount.cell) + mount.rotation * glm::vec3{0, -mount.strut, 0};
 }
 
 glm::vec3 AircraftBlueprint::mountPosition(glm::ivec3 cell) const
@@ -402,6 +446,7 @@ void AircraftBlueprint::save(const std::filesystem::path& path) const
         file << std::setprecision(9) << currentHeader << '\n';
         const auto writeCell = [&](glm::ivec3 cell) { file << cell.x << ' ' << cell.y << ' ' << cell.z; };
         const auto writeVector = [&](glm::vec3 v) { file << v.x << ' ' << v.y << ' ' << v.z; };
+        const auto writeRotation = [&](glm::quat q) { file << ' ' << q.w << ' ' << q.x << ' ' << q.y << ' ' << q.z; };
         file << "seat " << layout_.seat.has_value();
         if (layout_.seat) { file << ' '; writeCell(*layout_.seat); }
         file << "\ncontrols " << layout_.controls.size() << '\n';
@@ -416,6 +461,7 @@ void AircraftBlueprint::save(const std::filesystem::path& path) const
                 file << ' ';
                 writeVector((*control.hinge)[1]);
             }
+            writeRotation(control.rotation);
             file << ' ' << control.name << '\n';
         }
         file << "engines " << layout_.engines.size() << '\n';
@@ -427,15 +473,22 @@ void AircraftBlueprint::save(const std::filesystem::path& path) const
             writeVector(engine.normal);
             file << ' ';
             writeVector(engine.direction);
-            file << ' ' << static_cast<int>(engine.kind) << '\n';
+            file << ' ' << static_cast<int>(engine.kind);
+            writeRotation(engine.rotation);
+            file << '\n';
         }
         file << "wheels " << layout_.wheels.size() << '\n';
         for (const auto& wheel : layout_.wheels)
         {
             file << "wheel ";
             writeCell(wheel.cell);
-            file << ' ' << wheel.strut << ' ' << wheel.steerable << ' ' << wheel.brakes << '\n';
+            file << ' ' << wheel.strut << ' ' << wheel.steerable << ' ' << wheel.brakes;
+            writeRotation(wheel.rotation);
+            file << '\n';
         }
+        const auto& loadout = layout_.loadout;
+        file << "loadout " << static_cast<int>(loadout.ammo) << ' ' << loadout.rounds.value_or(-1) << ' '
+             << loadout.fuelLiters.value_or(-1) << '\n';
         file << "voxels " << count() << '\n';
         forEachVoxel([&](glm::ivec3 cell, std::uint8_t value, std::uint8_t group) {
             writeCell(cell);
@@ -460,7 +513,7 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
     char character;
     while (header.size() < 32 && file.get(character) && character != '\n') header.push_back(character);
     if (!header.empty() && header.back() == '\r') header.pop_back();
-    if (header != currentHeader) return loadLegacy(file, header);
+    if (header != currentHeader && header != loadoutHeader && header != componentHeader) return loadLegacy(file, header);
 
     AircraftBlueprint result{Empty{}};
     const auto fail = [](const char* message) { throw std::runtime_error(message); };
@@ -478,6 +531,12 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
         if (!(file >> v.x >> v.y >> v.z) || !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
             fail("Invalid aircraft vector");
         return v;
+    };
+    const auto readRotation = [&] {
+        glm::quat rotation = neutralPartRotation;
+        if (header == currentHeader && (!(file >> rotation.w >> rotation.x >> rotation.y >> rotation.z) || !unitRotation(rotation)))
+            fail("Invalid component rotation");
+        return rotation;
     };
     const auto readCount = [&](std::string_view word, std::size_t limit) {
         expect(word);
@@ -500,6 +559,7 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
             !(control.maxDeflection > 0 && control.maxDeflection < 1.6f)) fail("Invalid control group");
         for (std::size_t i = 0; i < 3; ++i) control.axes[i] = axes[i] == '1';
         if (hinged) control.hinge = std::array{readVector(), readVector()};
+        control.rotation = readRotation();
         std::string name;
         std::getline(file, name);
         control.name = cleanName(name);
@@ -516,6 +576,7 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
         if (!(file >> kind) || kind < 0 || kind > static_cast<int>(EngineKind::jet) ||
             !unitDirection(engine.normal) || !unitDirection(engine.direction)) fail("Invalid engine");
         engine.kind = static_cast<EngineKind>(kind);
+        engine.rotation = readRotation();
         layout.engines.push_back(engine);
     }
     for (auto n = readCount("wheels", AircraftLayout::maxWheels); n > 0; --n)
@@ -525,7 +586,18 @@ AircraftBlueprint AircraftBlueprint::load(const std::filesystem::path& path)
         wheel.cell = readCell();
         if (!(file >> wheel.strut >> wheel.steerable >> wheel.brakes) || !(wheel.strut >= 0.2f && wheel.strut <= 2.5f))
             fail("Invalid wheel");
+        wheel.rotation = readRotation();
         layout.wheels.push_back(wheel);
+    }
+    if (header != componentHeader)
+    {
+        expect("loadout");
+        int ammo, rounds, fuel;
+        if (!(file >> ammo >> rounds >> fuel) || ammo < 0 || ammo >= static_cast<int>(AircraftAmmo::count) ||
+            rounds < -1 || fuel < -1) fail("Invalid aircraft loadout");
+        layout.loadout.ammo = static_cast<AircraftAmmo>(ammo);
+        if (rounds >= 0) layout.loadout.rounds = rounds;
+        if (fuel >= 0) layout.loadout.fuelLiters = fuel;
     }
     for (auto n = readCount("voxels", static_cast<std::size_t>(size.x) * size.y * size.z); n > 0; --n)
     {

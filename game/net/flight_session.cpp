@@ -30,12 +30,12 @@ namespace
     constexpr std::uint32_t localHostId = 1;
     constexpr auto maxAircraft = maxPilots + 1;
     constexpr std::uint32_t aiId = 0xffffffff;
-    constexpr std::uint32_t protocol = 0x4d463036; // MF06
+    constexpr std::uint32_t protocol = 0x4d463037; // MF07
     constexpr std::size_t headerBytes = 13; // protocol, message type and client token
     constexpr std::size_t terrainBatch = (maxPacketSize - headerBytes - 5) / 16;
     constexpr std::size_t terrainPacketsPerSnapshot = 4;
     constexpr std::size_t tracerBatch = (maxPacketSize - headerBytes - 6) / 24;
-    static_assert(headerBytes + 17 + maxAircraft * 129 <= maxPacketSize);
+    static_assert(headerBytes + 17 + maxAircraft * 130 <= maxPacketSize);
     static_assert(headerBytes + 5 + FlightWorld::maxImpactEffects * 41 <= maxPacketSize);
     constexpr std::size_t feedLimit = 32;
     enum class Message : std::uint8_t { join = 1, controls, snapshot, leave, damage, terrain, tracers, impacts, feed };
@@ -79,6 +79,12 @@ namespace
 
         void real(float value) { integer(std::bit_cast<std::uint32_t>(value)); }
         void vector(glm::vec3 value) { real(value.x); real(value.y); real(value.z); }
+        void fraction(float value)
+        {
+            const auto fixed = static_cast<std::uint16_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f));
+            byte(static_cast<std::uint8_t>(fixed >> 8));
+            byte(static_cast<std::uint8_t>(fixed));
+        }
 
         void send(const UdpSocket& socket, UdpEndpoint endpoint) const
         {
@@ -120,6 +126,12 @@ namespace
         }
 
         glm::vec3 vector() { return {real(), real(), real()}; }
+        float fraction()
+        {
+            const auto high = byte();
+            const auto low = byte();
+            return ((high << 8) | low) / 65535.0f;
+        }
         bool finished() const { return valid && bytes.empty(); }
     };
 
@@ -139,6 +151,9 @@ namespace
         std::array<float, 2> wingIntegrity{};
         float engineIntegrity = 0;
         float airframeIntegrity = 0;
+        float fuelLiters = 0;
+        float currentMass = 0;
+        std::uint8_t leakingEngines = 0;
         bool stalled = false;
         bool crashed = false;
         bool obliterated = false;
@@ -149,7 +164,9 @@ namespace
     void writePilot(Packet& packet, std::uint32_t id, std::uint32_t generation,
                     const FlightWorld& world, const AircraftInstance& pilot, const ProjectileWeapon* weapons)
     {
-        const auto body = world.bodyState(pilot);
+        // A terminal damage mask can arrive after the aircraft body has been removed.
+        const auto& breakupBody = pilot.breakupBody();
+        const auto body = breakupBody ? *breakupBody : world.bodyState(pilot);
         const auto& state = pilot.state();
         const auto rotation = body.transform.rotation;
         packet.integer(id);
@@ -170,10 +187,13 @@ namespace
         packet.real(state.telemetry.loadFactor);
         packet.real(state.throttle);
         packet.real(state.enginePower);
-        packet.real(state.integrity.wingFraction(0));
-        packet.real(state.integrity.wingFraction(1));
-        packet.real(state.integrity.engine);
-        packet.real(state.integrity.airframe);
+        packet.fraction(state.integrity.wingFraction(0));
+        packet.fraction(state.integrity.wingFraction(1));
+        packet.fraction(state.integrity.engine);
+        packet.fraction(state.integrity.airframe);
+        packet.real(static_cast<float>(state.fuelLiters.value_or(0.0)));
+        packet.real(state.currentMass);
+        packet.byte(state.leakingEngines);
         packet.byte((state.telemetry.stalled ? 1 : 0) | (state.crashed ? 2 : 0) | (state.obliterated ? 4 : 0) |
                     (state.grounded ? 8 : 0) | (state.failedGear << 4));
     }
@@ -203,9 +223,14 @@ namespace
         pilot.loadFactor = packet.real();
         pilot.throttle = packet.real();
         pilot.enginePower = packet.real();
-        pilot.wingIntegrity = {packet.real(), packet.real()};
-        pilot.engineIntegrity = packet.real();
-        pilot.airframeIntegrity = packet.real();
+        pilot.wingIntegrity = {packet.fraction(), packet.fraction()};
+        pilot.engineIntegrity = packet.fraction();
+        pilot.airframeIntegrity = packet.fraction();
+        pilot.fuelLiters = packet.real();
+        pilot.currentMass = packet.real();
+        pilot.leakingEngines = packet.byte();
+        if (pilot.fuelLiters < 0 || pilot.currentMass < 0 || pilot.leakingEngines >= (1u << AircraftLayout::maxEngines))
+            packet.valid = false;
         const auto flags = packet.byte();
         pilot.stalled = (flags & 1) != 0;
         pilot.crashed = (flags & 2) != 0;
@@ -282,6 +307,9 @@ namespace
             }
             state.surfaces = snapshot.surfaces;
             state.enginePower = snapshot.enginePower;
+            state.fuelLiters = snapshot.fuelLiters;
+            state.currentMass = snapshot.currentMass;
+            state.leakingEngines = snapshot.leakingEngines;
             state.crashed = snapshot.crashed;
             state.obliterated = snapshot.obliterated;
             state.grounded = snapshot.grounded;
@@ -289,7 +317,9 @@ namespace
             state.integrity.engine = snapshot.engineIntegrity;
             state.integrity.airframe = snapshot.airframeIntegrity;
             state.integrity.wings = snapshot.wingIntegrity;
-            const auto velocity = snapshot.body.linearVelocity;
+            // Multiplayer currently uses the stock single-engine aircraft.
+            if (state.aero.engines.size() == 1) state.aero.engines.front().health = snapshot.engineIntegrity;
+            const auto velocity = snapshot.obliterated ? glm::vec3{0} : snapshot.body.linearVelocity;
             const float speed = glm::length(velocity);
             const auto track = speed > 0.01f ? velocity / speed :
                 snapshot.body.transform.rotation * glm::vec3{0, 0, -1};
@@ -311,6 +341,7 @@ namespace
             auto body = target.body;
             body.transform.position = glm::mix(from.position, body.transform.position, fraction);
             body.transform.rotation = glm::slerp(from.rotation, body.transform.rotation, fraction);
+            if (target.obliterated) body = {body.transform, glm::vec3{0}, glm::vec3{0}};
             aircraft->setReplicaPose(body);
         }
     };

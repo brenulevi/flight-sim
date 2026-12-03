@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <glm/geometric.hpp>
 
@@ -146,7 +147,7 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
         // Report the hinge beside its surface; any point on the axis rotates the same way.
         auto shown = point;
         if (parts_[g + 1].count()) shown += axis * glm::dot(parts_[g + 1].centroid() - point, axis);
-        controls_[g] = {shown, axis, glm::vec3{0}, glm::vec3{0}, parts_[g + 1].count(), fitted.attached};
+        controls_[g] = {restPoint(g + 1, shown), hingeAxis(g + 1), glm::vec3{0}, glm::vec3{0}, parts_[g + 1].count(), fitted.attached};
         channels_[g].maxDeflection = group.maxDeflection;
     }
 
@@ -155,7 +156,7 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
         const auto mount = design.mountPosition(engine.cell);
         auto core = engineCoreCells(parts_[0], mount);
         const float rating = std::clamp(static_cast<float>(core.size()) / static_cast<float>(stockEngineCore()), 0.15f, 1.6f);
-        engineReports_.push_back({mount, engine.direction, 0.0f, rating, core.size()});
+        engineReports_.push_back({mount, engine.rotation * engine.direction, 0.0f, rating, core.size()});
         engines_.push_back({mount, frameCell(design.center(engine.cell)), std::move(core)});
     }
     for (std::size_t i = 0; i < layout_.wheels.size(); ++i)
@@ -176,8 +177,8 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
             }
         normal = glm::length(normal) > 1e-4f ? glm::normalize(normal) : glm::vec3{0, 1, 0};
         chord = glm::length(chord) > 1e-4f ? glm::normalize(chord) : glm::vec3{0, 0, -1};
-        const auto axis = axes_[g + 1];
-        auto arm = parts_[g + 1].count() ? parts_[g + 1].centroid() - pivots_[g + 1] : -chord;
+        const auto axis = hingeAxis(g + 1);
+        auto arm = parts_[g + 1].count() ? restPoint(g + 1, parts_[g + 1].centroid()) - pivots_[g + 1] : -chord;
         arm -= axis * glm::dot(arm, axis);
         if (glm::length(arm) < 0.05f) arm = -chord;
         rotationSigns_[g + 1] = glm::dot(glm::cross(axis, arm), normal) < 0 ? 1.0f : -1.0f;
@@ -216,12 +217,51 @@ glm::ivec3 AircraftStructure::frameCell(glm::vec3 point) const
     return cellIn(parts_[0], point);
 }
 
+bool AircraftStructure::engineAttached(std::size_t engine) const
+{
+    return parts_[0].get(engines_[engine].cell) != 0;
+}
+
+std::optional<std::size_t> AircraftStructure::engineAt(const AircraftVoxel& voxel) const
+{
+    if (voxel.part != 0) return std::nullopt;
+    const auto cell = frameCell(voxel.center);
+    for (std::size_t i = 0; i < engines_.size(); ++i)
+        if (engines_[i].cell == cell) return i;
+
+    if (voxelBlock(voxel.material) != BlockType::engine) return std::nullopt;
+    float nearest = engineCoreRadius * engineCoreRadius;
+    std::optional<std::size_t> result;
+    for (std::size_t i = 0; i < engines_.size(); ++i)
+    {
+        const auto offset = voxel.center - engines_[i].mount;
+        const float distance = glm::dot(offset, offset);
+        if (distance > nearest) continue;
+        nearest = distance;
+        result = i;
+    }
+    return result;
+}
+
+glm::quat AircraftStructure::restRotation(std::size_t part) const
+{
+    return part == 0 ? neutralPartRotation : layout_.controls[part - 1].rotation;
+}
+
+glm::vec3 AircraftStructure::restPoint(std::size_t part, glm::vec3 point) const
+{
+    const auto rotation = restRotation(part);
+    if (rotation == neutralPartRotation) return point;
+    const auto pivot = pivots_[part];
+    return pivot + rotation * (point - pivot);
+}
+
 glm::quat AircraftStructure::controlRotation(std::size_t part, const ControlSurfaces& commands) const
 {
     if (part == 0 || part >= parts_.size()) return {1, 0, 0, 0};
     const auto& channel = channels_[part - 1];
     const float deflection = channel.maxDeflection * std::clamp(glm::dot(channel.mix, commands.axes()), -1.0f, 1.0f);
-    return glm::angleAxis(deflection * rotationSigns_[part], axes_[part]);
+    return restRotation(part) * glm::angleAxis(deflection * rotationSigns_[part], axes_[part]);
 }
 
 std::vector<glm::quat> AircraftStructure::rotations(const ControlSurfaces& commands) const
@@ -332,7 +372,8 @@ std::vector<StructuralVoxel> AircraftStructure::voxels() const
     result.reserve(count());
     for (std::size_t i = 0; i < parts_.size(); ++i)
         forVoxels(parts_[i], [&](glm::ivec3 cell, std::uint8_t material) {
-            result.push_back({parts_[i].center(cell), cell, static_cast<std::uint8_t>(i), material, crushForce(material, i != 0)});
+            const auto center = parts_[i].center(cell);
+            result.push_back({center, restPoint(i, center), cell, static_cast<std::uint8_t>(i), material, crushForce(material, i != 0)});
         });
     return result;
 }
@@ -391,9 +432,16 @@ std::vector<AircraftVoxel> AircraftStructure::obliterate()
 std::vector<BoxCollider> AircraftStructure::colliders() const
 {
     std::vector<BoxCollider> result;
-    for (const auto& grid : parts_)
+    for (std::size_t i = 0; i < parts_.size(); ++i)
     {
-        auto boxes = grid.boxes(voxelDensities());
+        auto boxes = parts_[i].boxes(voxelDensities());
+        const auto rotation = restRotation(i);
+        if (rotation != neutralPartRotation)
+            for (auto& box : boxes)
+            {
+                box.center = restPoint(i, box.center);
+                box.rotation = rotation;
+            }
         result.insert(result.end(), boxes.begin(), boxes.end());
     }
     return result;
@@ -409,12 +457,57 @@ std::optional<glm::vec3> AircraftStructure::wheelHub(std::size_t wheel) const
 AeroModel AircraftStructure::aeroModel() const
 {
     AeroModel model;
-    const auto voxels = designVoxels();
+    auto voxels = designVoxels();
+    if (std::ranges::none_of(layout_.controls, [](const auto& group) { return group.rotation != neutralPartRotation; }))
+        AircraftAnalysis::liftingSurfaces(voxels, cellSize, model);
+    else
+    {
+        // Fit strips in the voxel lattice, then orient the separately mounted surfaces.
+        std::vector<DesignVoxel> fixed;
+        std::vector<std::vector<DesignVoxel>> rotated(parts_.size());
+        for (auto& voxel : voxels)
+        {
+            if (restRotation(voxel.group) == neutralPartRotation) fixed.push_back(voxel);
+            else
+            {
+                rotated[voxel.group].push_back(voxel);
+                voxel.center = restPoint(voxel.group, voxel.center);
+            }
+        }
+        AircraftAnalysis::liftingSurfaces(fixed, cellSize, model);
+        float left = std::numeric_limits<float>::infinity(), right = -left;
+        const auto extendSpan = [&](float x) {
+            left = std::min(left, x);
+            right = std::max(right, x);
+        };
+        for (const auto& strip : model.strips)
+            if (strip.side < 2) extendSpan(strip.center.x);
+        for (std::size_t part = 1; part < rotated.size(); ++part)
+        {
+            if (rotated[part].empty()) continue;
+            AeroModel surface;
+            AircraftAnalysis::liftingSurfaces(rotated[part], cellSize, surface);
+            const auto rotation = restRotation(part);
+            bool horizontal = false;
+            for (auto& strip : surface.strips)
+            {
+                strip.center = restPoint(part, strip.center);
+                strip.normal = rotation * strip.normal;
+                strip.chord = rotation * strip.chord;
+                strip.side = std::abs(strip.normal.y) > 0.5f ? (strip.center.x < 0 ? 0 : 1) : 2;
+                horizontal |= strip.side < 2;
+                model.strips.push_back(strip);
+            }
+            if (horizontal)
+                for (const auto& voxel : rotated[part])
+                    if (voxelInfo(voxel.voxel).lifting) extendSpan(restPoint(part, voxel.center).x);
+        }
+        AircraftAnalysis::summarizeLift(model, std::max(model.span, right - left + cellSize));
+    }
     const auto massSummary = AircraftAnalysis::massProperties(voxels, cellSize);
     model.mass = massSummary.mass;
     model.centerOfMass = massSummary.center;
     model.inertia = massSummary.mass > 0 ? massSummary.inertia : glm::mat3{1};
-    AircraftAnalysis::liftingSurfaces(voxels, cellSize, model);
     AircraftAnalysis::bodyDrag(voxels, cellSize, model);
     // The flight assist predicts lift from the whole airframe's lift curve, tail and downwash included.
     if (model.referenceArea > 0)
@@ -439,22 +532,23 @@ AeroModel AircraftStructure::aeroModel() const
     for (std::size_t i = 0; i < engines_.size(); ++i)
     {
         const auto& engine = engines_[i];
-        float health = parts_[0].get(engine.cell) ? 1.0f : 0.0f;
+        float health = engineAttached(i) ? 1.0f : 0.0f;
         if (health > 0 && !engine.core.empty())
         {
             const auto alive = std::ranges::count_if(engine.core, [&](glm::ivec3 cell) { return parts_[0].get(cell) != 0; });
             health = static_cast<float>(alive) / static_cast<float>(engine.core.size());
         }
         const auto& mount = layout_.engines[i];
-        model.engines.push_back({engine.mount, mount.direction, mount.kind, engineReports_[i].rating, health});
+        model.engines.push_back({engine.mount, engineReports_[i].direction, mount.kind, engineReports_[i].rating, health});
     }
     return model;
 }
 
 void AircraftStructure::updateAircraft(Aircraft& aircraft) const
 {
-    aircraft.currentMass = std::max(0.1f, mass());
     aircraft.aero = aeroModel();
+    aircraft.aero.mass = mass();
+    aircraft.currentMass = aircraft.loadedMass();
     auto& integrity = aircraft.integrity;
     integrity.airframe = originalAirframe_ ? static_cast<float>(parts_[0].count()) / originalAirframe_ : 0.0f;
     const auto wingArea = wingAreas(aircraft.aero, camberedWings_);
@@ -472,6 +566,7 @@ void AircraftStructure::updateAircraft(Aircraft& aircraft) const
     {
         const auto& mount = layout_.wheels[i];
         aircraft.gearHubs[i] = wheels_[i].hub;
+        aircraft.gearRotations[i] = mount.rotation;
         if (mount.steerable) aircraft.steerableGear |= 1u << i;
         if (mount.brakes) aircraft.standardGear |= 1u << i;
         if (!parts_[0].get(wheels_[i].cell)) aircraft.failedGear |= static_cast<std::uint8_t>(1u << i);

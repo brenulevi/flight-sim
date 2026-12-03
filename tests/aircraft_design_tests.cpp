@@ -7,7 +7,9 @@
 
 #include "flight/aircraft_analysis.h"
 #include "flight/aircraft_blueprint.h"
+#include "flight/aircraft_instance.h"
 #include "flight/aircraft_structure.h"
+#include "terrain/terrain.h"
 
 // Designs built from scratch: the analysis and flight model must work from the voxels alone.
 namespace
@@ -70,6 +72,65 @@ namespace
                 design.addWheel({design.cellAt({-1.25f, -0.15f, -0.25f}), 0.9f, false, true}) &&
                 design.addWheel({design.cellAt({1.25f, -0.15f, -0.25f}), 0.9f, false, true}), "Could not mount the wheels");
         return design;
+    }
+
+    void loadoutCapacityAndFuel()
+    {
+        auto design = trainer();
+        const auto capacity = design.loadoutCapacity();
+        const auto stock = AircraftBlueprint::stock().loadoutCapacity();
+        require(capacity.fuelLiters > 0 && capacity.fuelLiters < stock.fuelLiters &&
+                capacity.maxRounds(AircraftAmmo::standard) > 0 &&
+                capacity.maxRounds(AircraftAmmo::standard) < stock.maxRounds(AircraftAmmo::standard),
+                "A smaller airframe did not have smaller storage limits");
+        require(capacity.maxRounds(AircraftAmmo::heavy) < capacity.maxRounds(AircraftAmmo::standard) &&
+                capacity.maxRounds(AircraftAmmo::light) > capacity.maxRounds(AircraftAmmo::standard),
+                "Ammunition types did not have different space requirements");
+        design.setLoadout({AircraftAmmo::heavy, capacity.maxRounds(AircraftAmmo::heavy) + 1, capacity.fuelLiters + 1});
+        require(capacity.loadedRounds(design.layout().loadout) == capacity.maxRounds(AircraftAmmo::heavy) &&
+                capacity.loadedFuel(design.layout().loadout) == capacity.fuelLiters,
+                "A requested loadout exceeded the current airframe capacity");
+
+        design.setLoadout({AircraftAmmo::light, 40, 7});
+        Terrain terrain(42617u);
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftInstance aircraft(entities, physics, terrain, nullptr, true, false, &design);
+        auto& state = aircraft.state();
+        const float dryMass = aircraft.structure().mass();
+        const float startingMass = dryMass + 5.6f;
+        const auto bodyMass = [&] { return 1.0f / physics.massProperties(aircraft.entity()).inverseMass; };
+        require(state.fuelLiters == 7.0, "A test flight did not start with the authored fuel load");
+        require(std::abs(state.currentMass - startingMass) < 0.001f && std::abs(bodyMass() - startingMass) < 0.001f,
+                "The starting fuel was missing from simulation mass");
+        const auto initialTime = state.fuelEnduranceSeconds();
+        require(initialTime && *initialTime > 0.0, "A running engine did not give a time-to-empty estimate");
+        state.enginePower *= 0.5f;
+        require(std::abs(state.fuelEnduranceSeconds().value_or(0.0) - 2.0 * *initialTime) < 0.001,
+                "The time-to-empty estimate did not respond to engine power");
+        state.enginePower = 0.0f;
+        require(!state.fuelEnduranceSeconds(), "A stopped engine showed a countdown");
+        state.enginePower = state.throttle;
+        const auto step = [&] { physics.update(PhysicsWorld::fixedStep, [&](float dt) { aircraft.stepMovement(dt); }); };
+        const auto inertiaTrace = [&] {
+            const auto inertia = physics.massProperties(aircraft.entity()).inverseInertia;
+            return inertia[0][0] + inertia[1][1] + inertia[2][2];
+        };
+        const float initialInverseInertia = inertiaTrace();
+        for (int i = 0; i < 120; ++i) step();
+        require(state.fuelLiters < 7.0 && state.enginePower > 0 && state.fuelEnduranceSeconds() < initialTime &&
+                state.currentMass < startingMass && std::abs(bodyMass() - state.currentMass) < 0.001f,
+                "Fuel burn did not reduce loaded mass and time to empty");
+        state.fuelLiters = 0.000001;
+        step();
+        require(state.fuelLiters == 0.0 && state.enginePower == 0.0f && state.fuelEnduranceSeconds() == 0.0,
+                "Running out of fuel did not cut engine power and end the countdown");
+        require(std::abs(state.currentMass - dryMass) < 0.001f && std::abs(bodyMass() - dryMass) < 0.001f &&
+                std::abs(inertiaTrace() / initialInverseInertia - startingMass / dryMass) < 0.001f,
+                "The empty aircraft did not return to its dry mass and inertia");
+        aircraft.reset();
+        require(state.fuelLiters == 7.0 && std::abs(bodyMass() - startingMass) < 0.001f,
+                "Restart did not restore the starting fuel and loaded mass");
     }
 
     void analysis()
@@ -176,6 +237,106 @@ namespace
         require(yaw[0] * yaw[1] < 0 && std::abs(yaw[0]) > 100, "Losing one engine did not yaw toward it");
         // With the left engine dead the right one pushes the nose left: a positive moment about +Y.
         require(yaw[0] > 0, "Losing the left engine did not yaw the nose toward it");
+
+        design.engine(1).kind = EngineKind::jet;
+        design.forEachVoxel([&](glm::ivec3 cell, std::uint8_t material, std::uint8_t group) {
+            if (design.center(cell).x > 0 && voxelBlock(material) == BlockType::engine)
+                design.setVoxel(cell, encodeVoxel(BlockType::frame, voxelColor(material)), group);
+        });
+        design.setLoadout({AircraftAmmo::standard, {}, 7});
+        Terrain terrain(42617u);
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftInstance target(entities, physics, terrain, nullptr, true, false, &design);
+        const auto rotation = glm::angleAxis(glm::radians(115.0f), glm::vec3{0, 1, 0});
+        physics.resetBody(target.entity(), {{12, 1000, 25}, rotation}, {6, 0, -3}, {});
+        const auto hit = [&](glm::vec3 start, glm::vec3 end) {
+            const auto body = physics.bodyState(target.entity());
+            const auto worldPoint = [&](glm::vec3 point) { return body.transform.position + body.transform.rotation * point; };
+            start = worldPoint(start);
+            end = worldPoint(end);
+            const auto contact = target.traceProjectile(start, end, body, body);
+            if (!contact) return false;
+            target.projectileImpact(glm::mix(start, end, contact->fraction), contact->normal,
+                                    body.linearVelocity + 800.0f * glm::normalize(end - start), 0.01f, 0.18f);
+            target.commitDamage();
+            return true;
+        };
+
+        auto& state = target.state();
+        require(hit({-2, 0, 0.6f}, {0, 0, 0.6f}) && state.leakingEngines == 0,
+                "An ordinary airframe hit punctured fuel");
+        const auto intact = target.structure().count();
+        const auto left = target.structure().engines()[0].mount;
+        require(!hit(left + glm::vec3{0.52f, 0, -2}, left + glm::vec3{0.52f, 0, -0.7f}) && state.leakingEngines == 0,
+                "A shot through only the propeller blade punctured fuel");
+        require(hit(left + glm::vec3{0, 0, -2}, left + glm::vec3{0, 0, -0.4f}) &&
+                    state.leakingEngines == 1 && target.structure().count() == intact,
+                "A shot into the prop engine housing did not puncture its fuel line");
+        const double oneLeak = state.fuelLeakLitersPerSecond();
+        require(hit(left + glm::vec3{-1, 0, 0.45f}, left + glm::vec3{0, 0, 0.45f}) &&
+                    state.leakingEngines == 1 && state.fuelLeakLitersPerSecond() == oneLeak && target.structure().count() < intact,
+                "An engine core hit changed the wrong leak or duplicated an existing leak");
+        const auto right = target.structure().engines()[1].mount;
+        require(target.structure().engineCore(1) == 0 && hit(right + glm::vec3{0, 0, -2}, right + glm::vec3{0, 0, -0.6f}) &&
+                    state.leakingEngines == 3 && state.fuelLeakLitersPerSecond() == 2.0 * oneLeak,
+                "The second engine did not leak independently of its mounting material");
+
+        state.throttle = state.enginePower = 0;
+        require(state.fuelEnduranceSeconds() && std::abs(*state.fuelEnduranceSeconds() - 7.0 / (2.0 * oneLeak)) < 0.001,
+                "The fuel countdown ignored leaks at idle");
+        target.stepMovement(PhysicsWorld::fixedStep);
+        require(std::abs(*state.fuelLiters - (7.0 - 2.0 * oneLeak * PhysicsWorld::fixedStep)) < 0.001 &&
+                std::abs(1.0f / physics.massProperties(target.entity()).inverseMass - state.loadedMass()) < 0.001f,
+                "Leaking fuel did not reduce fuel and physics mass together");
+        state.fuelLiters = 0.001;
+        state.throttle = 1;
+        target.stepMovement(PhysicsWorld::fixedStep);
+        require(state.fuelLiters == 0.0 && state.enginePower == 0.0f && state.fuelLeakLitersPerSecond() == 0.0,
+                "A drained tank did not stop leaking and cut engine power");
+        target.reset();
+        require(state.fuelLiters == 7.0 && state.leakingEngines == 0, "Restart did not refill and repair the fuel system");
+    }
+
+    void mountedRotations()
+    {
+        auto design = trainer();
+        const auto tilt = glm::angleAxis(glm::radians(35.0f), glm::vec3{1, 0, 0});
+        const auto engineTurn = glm::angleAxis(glm::radians(50.0f), glm::vec3{0, 1, 0});
+        const auto wheelTurn = glm::angleAxis(glm::half_pi<float>(), glm::vec3{0, 0, 1});
+        const auto baselineVoxels = design.count();
+        design.control(2).rotation = tilt;
+        design.engine(0).rotation = engineTurn;
+        design.wheel(0).rotation = wheelTurn;
+
+        Terrain terrain(42617u);
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftInstance aircraft(entities, physics, terrain, nullptr, true, false, &design);
+        const auto& structure = aircraft.structure();
+        const auto& state = aircraft.state();
+        require(structure.count() == baselineVoxels && structure.controlRotation(3, {}) == tilt &&
+                    structure.controlRotation(3, {1, 0, 0}) != tilt,
+                "The control rotation changed the voxel grid or lost the animated deflection");
+        require(std::ranges::any_of(state.aero.strips, [&](const AeroStrip& strip) {
+                    return strip.control == 2 && glm::distance(strip.normal, tilt * glm::vec3{0, 1, 0}) < 0.01f;
+                }) && std::ranges::any_of(structure.colliders(), [&](const BoxCollider& box) { return box.rotation == tilt; }),
+                "The elevator neutral rotation did not reach lift or collision geometry");
+
+        const auto& wheel = design.layout().wheels[0];
+        require(glm::distance(state.gearHubs[0], design.mountPosition(wheel.cell) + wheelTurn * glm::vec3{0, -wheel.strut, 0}) < 0.001f &&
+                    std::abs(LandingGear::tireGroundReach(state, 0, neutralPartRotation) - LandingGear::tireHalfWidth) < 0.001f,
+                "Rotating the wheel did not update its hub and tire contact");
+        const auto& engine = design.layout().engines[0];
+        require(glm::distance(state.aero.engines[0].direction, engineTurn * engine.direction) < 0.001f,
+                "Rotating the engine did not turn its thrust");
+        const auto body = physics.bodyState(aircraft.entity());
+        const auto mount = AirplaneMesh::engineTransform(design.mountPosition(engine.cell), engine);
+        const auto worldPoint = [&](glm::vec3 point) {
+            return body.transform.position + body.transform.rotation * (mount.position + mount.rotation * point);
+        };
+        require(aircraft.traceProjectile(worldPoint({0, 0, -1.6f}), worldPoint({0, 0, -0.42f}), body, body).has_value(),
+                "The housing hitbox did not rotate with the engine");
     }
 
     void vTail()
@@ -202,9 +363,11 @@ int main()
 {
     try
     {
+        loadoutCapacityAndFuel();
         analysis();
         flight();
         twinEngines();
+        mountedRotations();
         vTail();
         std::cout << "Custom designs analyze, trim, fly, turn, and respond to engine loss\n";
         return EXIT_SUCCESS;

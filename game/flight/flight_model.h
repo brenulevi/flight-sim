@@ -98,11 +98,17 @@ struct ControlSurfaces
 struct Aircraft
 {
     static constexpr float mass = 1050.0f;
-    float currentMass = mass;
+    static constexpr double fuelKgPerLiter = 0.8;
+    float currentMass = mass; // Includes the remaining fuel.
     AircraftIntegrity integrity;
     AeroModel aero = AeroModel::stock();
     std::optional<glm::vec3> thrustMount;
     std::array<glm::vec3, LandingGear::maxWheels> gearHubs = LandingGear::stockHubs();
+    std::array<glm::quat, LandingGear::maxWheels> gearRotations = [] {
+        std::array<glm::quat, LandingGear::maxWheels> rotations;
+        rotations.fill(neutralPartRotation);
+        return rotations;
+    }();
     unsigned int wheelCount = LandingGear::hubs.size();
     unsigned int steerableGear = 1;
     unsigned int standardGear = LandingGear::stockStandardWheels;
@@ -113,7 +119,8 @@ struct Aircraft
     float manualYaw = 0.0f;
     float throttle = 0.65f;
     float enginePower = 0.65f;
-    float stallAimPitch = 0.0f;
+    std::optional<double> fuelLiters;
+    std::uint8_t leakingEngines = 0; // A bit for each engine mount with a punctured fuel line.
     bool keyboardSteering = false;
     bool autopilotSteering = false;
     bool pitchAimLocked = false;
@@ -126,6 +133,12 @@ struct Aircraft
     bool obliterated = false;
     ControlSurfaces surfaces;
     FlightTelemetry telemetry;
+
+    double fuelMass() const { return fuelLiters.value_or(0.0) * fuelKgPerLiter; }
+    float loadedMass() const;
+    double fuelBurnLitersPerSecond() const;
+    double fuelLeakLitersPerSecond() const;
+    std::optional<double> fuelEnduranceSeconds() const;
 
     glm::vec3 steeringDirection(const glm::quat& orientation) const
     {

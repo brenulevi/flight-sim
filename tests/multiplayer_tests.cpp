@@ -221,6 +221,23 @@ namespace
                 "Damage mask did not preserve the exact set of removed aircraft voxels");
         require(chips.size() == intactVoxels - ai.structure().count(), "Damage mask did not identify the removed chips");
 
+        const auto body = authority.bodyState(ai);
+        const auto mount = ai.structure().engines().front().mount;
+        const auto worldPoint = [&](glm::vec3 offset) { return body.transform.position + body.transform.rotation * (mount + offset); };
+        const auto start = worldPoint({0, 0, -2});
+        const auto end = worldPoint({0, 0, -0.4f});
+        const auto engineHit = ai.traceProjectile(start, end, body, body);
+        require(engineHit.has_value(), "The stock aircraft engine housing could not be hit");
+        const auto fuelBeforeHit = ai.state().fuelLiters;
+        ai.projectileImpact(glm::mix(start, end, engineHit->fraction), engineHit->normal,
+                            body.linearVelocity + 800.0f * glm::normalize(end - start), 0.01f, 0.18f);
+        advance(update, [&] {
+            const auto& replica = clientEntities.get<Aircraft>(aiReplica);
+            return replica.leakingEngines == 1 && replica.fuelLiters < fuelBeforeHit &&
+                std::abs(*replica.fuelLiters - *ai.state().fuelLiters) < 0.1 &&
+                std::abs(replica.currentMass - ai.state().currentMass) < 0.1f;
+        }, "Fuel leak and remaining fuel did not replicate after an engine hit");
+
         const auto down = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1,0,0});
         const float gunTop = authority.terrain().heightAt(66,66);
         authority.physics().resetBody(shooter, {{66,gunTop+35,66},down}, glm::vec3{0}, glm::vec3{0});

@@ -52,7 +52,7 @@ void AircraftCrush::rebuild(const AircraftStructure& structure)
 {
     voxels_ = structure.voxels();
     radius_ = 0;
-    for (const auto& voxel : voxels_) radius_ = std::max(radius_, glm::length(voxel.center));
+    for (const auto& voxel : voxels_) radius_ = std::max(radius_, glm::length(voxel.restCenter));
     radius_ += cell;
 }
 
@@ -96,7 +96,7 @@ AircraftCrush::Step AircraftCrush::predict(const BodyState& body, const MassProp
     {
         const auto& voxel = voxels_[i];
         if (voxel.crushForce <= 0) continue;
-        const auto p = pose.position + rotation * voxel.center;
+        const auto p = pose.position + rotation * voxel.restCenter;
         if (p.y - sweep - probe > *ground) continue;
         const auto velocity = step.linearVelocity + glm::cross(step.angularVelocity, p - com);
         const auto q = p + velocity * seconds;
@@ -212,7 +212,7 @@ std::vector<std::size_t> AircraftCrush::crushed(const BodyState& body)
     for (std::size_t i = 0; i < voxels_.size(); ++i)
     {
         if (voxels_[i].crushForce <= 0) continue;
-        const auto p = pose.position + rotation * voxels_[i].center;
+        const auto p = pose.position + rotation * voxels_[i].restCenter;
         if (p.y >= *ground || p.y >= ceiling(p.x, p.z)) continue;
         if (terrain_.solidAt(p)) result.push_back(i);
     }

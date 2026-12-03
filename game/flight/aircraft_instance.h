@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <utility>
 #include <entt/entity/registry.hpp>
 
 #include "flight_model.h"
@@ -62,13 +63,14 @@ public:
     void updateDebris(float seconds) override;
     void updateVisualEffects(float seconds) override;
     const AircraftStructure& structure() const { return structure_; }
+    const std::optional<BodyState>& breakupBody() const { return breakupBody_; }
     std::size_t debrisCount() const { return debris_.size(); }
     std::size_t voxelDebrisCount() const { return voxelDebris_ ? voxelDebris_->system()->particles().size() : 0; }
     bool crushing() const { return crushing_; }
     entt::entity entity() const override { return entity_; }
     bool destroyed() const override { return state().obliterated; }
     bool canFire() const override { return !state().crashed; }
-    float projectileRadius() const override { return 8.0f; }
+    float projectileRadius() const override { return projectileRadius_; }
     Aircraft& state() { return entities_.get<Aircraft>(entity_); }
     const Aircraft& state() const { return entities_.get<Aircraft>(entity_); }
     const Transform& transform() const { return entities_.get<Transform>(entity_); }
@@ -78,7 +80,9 @@ public:
 
 private:
     std::vector<glm::quat> rotations() const;
+    std::optional<std::pair<std::size_t, VoxelHit>> traceEngineHousing(glm::vec3 start, glm::vec3 end) const;
     std::vector<AircraftVoxel> cutVoxels(glm::vec3 localPoint, float radius, std::span<const glm::quat> parts);
+    void emitFuelLeak(const BodyState& body, float seconds);
     entt::entity partEntity(std::size_t part) const { return part == 0 ? entity_ : surfaces_[part - 1]; }
     void setCrushing(bool crushing);
     void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
@@ -92,9 +96,10 @@ private:
     const Terrain& terrain_;
     entt::entity entity_ = entt::null;
     entt::entity emitter_ = entt::null;
-    entt::entity smokeEmitter_ = entt::null;
+    entt::entity engineEmitter_ = entt::null;
     std::vector<entt::entity> stockWings_;
     std::vector<entt::entity> surfaces_;
+    std::vector<Transform> enginePoses_;
     std::vector<entt::entity> engineModels_;
     std::vector<entt::entity> wheels_;
     std::array<float, LandingGear::maxWheels> gearCompression_{};
@@ -106,15 +111,19 @@ private:
     struct Debris { entt::entity entity; float remaining; };
     std::vector<Debris> debris_;
     std::optional<AircraftDebris> voxelDebris_;
-    std::shared_ptr<ParticleSystem> engineSmoke_;
-    std::minstd_rand smokeRandom_;
+    std::shared_ptr<ParticleSystem> engineParticles_;
+    std::minstd_rand particleRandom_;
     std::optional<glm::vec3> previousSmokeOrigin_;
     float smokeCredit_ = 0;
+    std::array<float, AircraftLayout::maxEngines> fuelParticleCredit_{};
     std::optional<StaticImpact> impact_;
+    std::optional<BodyState> breakupBody_;
     std::uint32_t damageRevision_ = 0;
     mutable std::vector<std::uint8_t> damageMask_;
     bool crushing_ = false;
     bool structureDirty_ = false;
     bool colliderDirty_ = false;
     bool runwayStart_ = false;
+    double startingFuelLiters_ = 0;
+    float projectileRadius_ = 8.0f;
 };

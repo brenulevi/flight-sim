@@ -8,7 +8,8 @@
 ProjectileWeapon::ProjectileWeapon(WeaponDefinition weapon, bool renderEffects)
     : weapon_(weapon), particles_(renderEffects ? std::make_shared<ParticleSystem>(4096) : nullptr)
 {
-    if (weapon.roundsPerSecond <= 0 || weapon.muzzleSpeed <= 0 || weapon.lifetime <= 0 || weapon.projectileMass <= 0)
+    if (weapon.roundsPerSecond <= 0 || weapon.muzzleSpeed <= 0 || weapon.lifetime <= 0 || weapon.projectileMass <= 0 ||
+        weapon.ammunition < 0 || weapon.carriedRounds.value_or(0) < 0)
         throw std::invalid_argument("Invalid weapon ballistics");
     reset();
 }
@@ -16,6 +17,12 @@ ProjectileWeapon::ProjectileWeapon(WeaponDefinition weapon, bool renderEffects)
 void ProjectileWeapon::reset()
 {
     ammunition_ = weapon_.ammunition;
+    reserveRounds_.reset();
+    if (weapon_.carriedRounds)
+    {
+        ammunition_ = std::min(ammunition_, *weapon_.carriedRounds);
+        reserveRounds_ = *weapon_.carriedRounds - ammunition_;
+    }
     cooldown_ = hitFeedback_ = reloadRemaining_ = 0;
     fired_ = 0; trigger_ = false;
     projectiles_.clear();
@@ -43,7 +50,7 @@ void emitProjectileImpact(ParticleSystem& particles, glm::vec3 point, glm::vec3 
 
 void ProjectileWeapon::requestReload()
 {
-    if (ammunition_ < weapon_.ammunition && reloadRemaining_ <= 0)
+    if (ammunition_ < weapon_.ammunition && reserveRounds_.value_or(1) > 0 && reloadRemaining_ <= 0)
         reloadRemaining_ = reloadSeconds;
 }
 
@@ -99,7 +106,10 @@ void ProjectileWeapon::step(float seconds, const BodyState& shooter, entt::entit
         if (enabled && reloadRemaining_ <= 1e-5f)
         {
             reloadRemaining_ = 0;
-            ammunition_ = weapon_.ammunition;
+            const int missing = weapon_.ammunition - ammunition_;
+            const int transfer = std::min(missing, reserveRounds_.value_or(missing));
+            ammunition_ += transfer;
+            if (reserveRounds_) *reserveRounds_ -= transfer;
         }
     }
     // Retain cadence when releasing/repressing the trigger; no click-rate exploit.

@@ -44,7 +44,8 @@ public:
     // A strut of this length above the hub, and the wheel.
     static std::shared_ptr<const Mesh> landingGear(float strut);
     static std::shared_ptr<const Mesh> engine(EngineKind kind);
-    static Transform engineTransform(glm::vec3 mount, glm::vec3 mountNormal);
+    static const VoxelGrid& engineHousingVoxels(EngineKind kind);
+    static Transform engineTransform(glm::vec3 mount, const EngineMount& engine);
 
 private:
     std::shared_ptr<const Mesh> airframe_;

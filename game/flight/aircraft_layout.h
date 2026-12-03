@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 
 // A voxel byte stores its block type in the high nibble and its paint color in the low
@@ -58,6 +59,17 @@ struct AircraftAttachment
 
 enum class EngineKind : std::uint8_t { propeller, jet };
 enum class ControlAxis : std::uint8_t { pitch, roll, yaw };
+enum class AircraftAmmo : std::uint8_t { standard, light, heavy, count };
+
+inline constexpr glm::quat neutralPartRotation{1, 0, 0, 0};
+
+struct AircraftLoadout
+{
+    AircraftAmmo ammo = AircraftAmmo::standard;
+    std::optional<int> rounds;     // Unset fills the available storage.
+    std::optional<int> fuelLiters;
+    bool operator==(const AircraftLoadout&) const = default;
+};
 
 // A set of voxels that rotates about a hinge. The pilot's pitch, roll and yaw commands
 // move it according to the assigned axes; the analysis finds the deflection direction
@@ -70,6 +82,7 @@ struct ControlGroup
     float maxDeflection = 0.45f; // radians
     // Without a manual hinge the analysis fits one along the boundary with the frame.
     std::optional<std::array<glm::vec3, 2>> hinge;
+    glm::quat rotation = neutralPartRotation; // Neutral pose around the hinge pivot.
     bool operator==(const ControlGroup&) const = default;
 };
 
@@ -79,6 +92,7 @@ struct EngineMount
     glm::vec3 normal{0, 0, -1};   // Face of the mount voxel the engine sits on.
     glm::vec3 direction{0, 0, -1}; // Thrust direction, aircraft-local.
     EngineKind kind = EngineKind::propeller;
+    glm::quat rotation = neutralPartRotation; // Tilt around the face mount in aircraft coordinates.
     bool operator==(const EngineMount&) const = default;
 };
 
@@ -88,6 +102,7 @@ struct WheelMount
     float strut = 0.95f; // Hub distance below the mount voxel center.
     bool steerable = false;
     bool brakes = true;
+    glm::quat rotation = neutralPartRotation; // Strut and wheel orientation around the mount.
     bool operator==(const WheelMount&) const = default;
 };
 
@@ -101,5 +116,6 @@ struct AircraftLayout
     std::vector<ControlGroup> controls;
     std::vector<EngineMount> engines;
     std::vector<WheelMount> wheels;
+    AircraftLoadout loadout;
     bool operator==(const AircraftLayout&) const = default;
 };

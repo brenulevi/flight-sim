@@ -43,7 +43,8 @@ std::shared_ptr<const Mesh> createPhysicsCube(float cubeHalfSize)
 std::shared_ptr<Material> createVertexColorMaterial()
 {
     auto shader = std::make_shared<Shader>(Shader::fromFiles(MINE_FLIGHT_SHADER_DIR "/vertex_color.vert",
-                                                          MINE_FLIGHT_SHADER_DIR "/vertex_color.frag"));
+                                                          MINE_FLIGHT_SHADER_DIR "/vertex_color.frag",
+                                                          ENGINE_SHADER_DIR "/atmosphere.glsl"));
     return std::make_shared<Material>(std::move(shader));
 }
 

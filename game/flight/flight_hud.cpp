@@ -84,6 +84,12 @@ struct HudLayout
         canvas.text(p+glm::vec2{1,1},value,scale,shadow);
         canvas.text(p,value,scale,color);
     }
+    void rightText(glm::vec2 p, std::string_view value, float scale, glm::vec4 color)
+    {
+        p.x -= canvas.measureText(value,scale).x;
+        canvas.text(p+glm::vec2{1,1},value,scale,shadow);
+        canvas.text(p,value,scale,color);
+    }
     void box(glm::vec2 center, glm::vec2 size, std::string_view value, float textScale)
     {
         const auto p = center - size * 0.5f;
@@ -254,6 +260,39 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
         const auto headingToField = (std::lround(bearing) + 360) % 360;
         std::snprintf(value, sizeof(value), "AIRFIELD %03ld  %.1f KM", headingToField, range / 1000.0f);
         hud.centeredText(altitude + glm::vec2{0, 48}, value, 1.25f, scaleColor);
+    }
+    if (aircraft.fuelLiters)
+    {
+        // Fuel lives on the right edge of the screen, outside the central flight symbology.
+        const double fuel = *aircraft.fuelLiters;
+        const bool leaking = aircraft.fuelLeakLitersPerSecond() > 0.0;
+        const auto fuelColor = fuel < 1.0 || leaking ? warning : scaleColor;
+        std::array<char, 48> lines[4];
+        const char* fuelLabel = leaking ? "FUEL LEAK %.1f L" : "FUEL %.1f L";
+        std::snprintf(lines[0].data(), lines[0].size(), fuel > 0.0 ? fuelLabel : "FUEL EMPTY", fuel);
+        std::snprintf(lines[1].data(), lines[1].size(), "FUEL MASS %.1f KG", aircraft.fuelMass());
+        std::snprintf(lines[2].data(), lines[2].size(), "TOTAL MASS %.1f KG", aircraft.currentMass);
+        const auto endurance = aircraft.fuelEnduranceSeconds();
+        if (!endurance)
+            std::snprintf(lines[3].data(), lines[3].size(), "NO FUEL BURN");
+        else if (const double rounded = std::ceil(*endurance); rounded >= 360000.0)
+            std::snprintf(lines[3].data(), lines[3].size(), "TIME LEFT >99 H");
+        else
+        {
+            const auto seconds = static_cast<int>(rounded);
+            std::snprintf(lines[3].data(), lines[3].size(), "TIME LEFT %02d:%02d:%02d",
+                          seconds / 3600, seconds / 60 % 60, seconds % 60);
+        }
+        constexpr float scales[4]{1.4f, 1.25f, 1.25f, 1.4f};
+        const bool warn[4]{true, false, false, true};
+        float widest = 0.0f;
+        for (int i = 0; i < 4; ++i)
+            widest = std::max(widest, ui.measureText(lines[i].data(), scales[i]).x);
+        const float edge = canvas.x - 16.0f;
+        // Sit in the top-right corner unless that would collide with the heading tape.
+        const float top = edge - widest > centerX + 185.0f ? 18.0f : 78.0f;
+        for (int i = 0; i < 4; ++i)
+            hud.rightText({edge, top + i * 17.0f}, lines[i].data(), scales[i], warn[i] ? fuelColor : scaleColor);
     }
     if (aircraft.grounded)
         hud.centeredText({centerX, 103.0f}, aircraft.wheelBrake ? "BRAKING" : "GROUND  Q/E STEER  SPACE BRAKE", 1.45f, phosphor);
