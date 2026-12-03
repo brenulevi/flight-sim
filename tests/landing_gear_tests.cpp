@@ -49,8 +49,8 @@ namespace
             pose.position.y += height;
             pose.rotation = glm::angleAxis(glm::radians(4.0f), glm::vec3{1, 0, 0});
             physics.resetBody(plane.entity(), pose, {0, -sink, -40}, glm::vec3{0});
-            const float descent = glm::radians(5.0f);
-            aircraft.aim = {0, -std::sin(descent), -std::cos(descent)};
+            // The aim commands the nose: hold the approach attitude through the touchdown.
+            aircraft.aim = pose.rotation * glm::vec3{0, 0, -1};
             aircraft.grounded = false;
         }
     };

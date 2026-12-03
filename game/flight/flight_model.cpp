@@ -5,6 +5,7 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
 #include <glm/trigonometric.hpp>
 
@@ -30,9 +31,21 @@ namespace
         return magnitude > 0.001f ? direction / magnitude : fallback;
     }
 
+    // Rotates `direction` by the shortest arc that takes `from` onto `to` (both unit vectors).
+    glm::vec3 rotateByArc(glm::vec3 direction, glm::vec3 from, glm::vec3 to)
+    {
+        const auto axis = glm::cross(from, to);
+        const float sine = glm::length(axis);
+        if (sine < 1e-6f) return direction;
+        return glm::angleAxis(std::atan2(sine, glm::dot(from, to)), axis / sine) * direction;
+    }
+
     ControlSurfaces moveSurfaces(const Aircraft& aircraft, glm::vec3 assist, float seconds)
     {
-        const float pitch = std::clamp(assist.x + aircraft.manualPitch * 0.69f, -1.0f, 1.0f);
+        // In the air manual pitch is flown through the assist's protected angle-of-attack
+        // target; on the ground it moves the elevator directly to rotate for takeoff.
+        const float manualElevator = aircraft.grounded ? aircraft.manualPitch * 0.69f : 0.0f;
+        const float pitch = std::clamp(assist.x + manualElevator, -1.0f, 1.0f);
         // Keep aim correction during a keyboard roll, with enough aileron authority to pass through inverted.
         const float bankAssistWeight = aircraft.manualRoll == 0.0f ? 1.0f : 0.20f;
         const float roll = std::clamp(aircraft.manualRoll * 0.96f + assist.y * bankAssistWeight, -1.0f, 1.0f);
@@ -242,10 +255,15 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const auto levelTrack = unitOr({airflow.x, 0, airflow.z}, levelNose);
     const auto trackRight = glm::cross(levelTrack, worldUp);
     const auto trackUp = glm::cross(trackRight, airflow);
+    // The pilot's aim commands the nose; the autopilot's aim is a flight path. Offsetting the
+    // aim by the current angle of attack and sideslip turns a nose demand into a path demand
+    // that is met exactly when the nose points at the aim.
+    const bool noseCommand = !aircraft.autopilotSteering && !aircraft.grounded;
+    const auto pathAim = noseCommand ? rotateByArc(aim, forward, airflow) : aim;
     // Follow the shortest arc on the direction sphere. The tangent gives a single turn demand,
     // including diagonal aim and the coupling between heading and flight-path angle.
-    const float alignment = std::clamp(glm::dot(aim, airflow), -1.0f, 1.0f);
-    const auto tangent = aim - airflow * alignment;
+    const float alignment = std::clamp(glm::dot(pathAim, airflow), -1.0f, 1.0f);
+    const auto tangent = pathAim - airflow * alignment;
     const float errorAngle = std::atan2(glm::length(tangent), alignment);
     const bool cursorSteering = !aircraft.keyboardSteering && !aircraft.autopilotSteering && !result.telemetry.stalled;
     constexpr float basePathGain = 1.05f;
@@ -314,6 +332,26 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
         targetAlpha = std::clamp(targetAlpha, -alphaLimit, alphaLimit);
         desiredBank = std::clamp(desiredBank, -glm::radians(18.0f), glm::radians(18.0f));
     }
+    if (!aircraft.grounded)
+    {
+        // Envelope protection: never command an angle of attack past the stall, or more
+        // load than the limits. Manual pitch flies toward these limits instead of moving
+        // the elevator directly, so full elevator gives the best turn without stalling.
+        constexpr float stallMargin = 0.80f;
+        constexpr float maxLoad = 7.5f;
+        constexpr float minLoad = -3.0f;
+        const float liftArea = std::max(pressureArea * std::cos(beta), 1.0f);
+        const auto alphaForLoad = [&](float load) {
+            return (load * mass * gravity / liftArea - model.zeroLift) / liftSlope;
+        };
+        const float upper = std::max(0.0f, std::min(stallMargin * criticalAlpha, alphaForLoad(maxLoad)));
+        const float lower = std::min(0.0f, std::max(-stallMargin * criticalAlpha, alphaForLoad(minLoad)));
+        if (aircraft.manualPitch > 0.0f)
+            targetAlpha = std::lerp(targetAlpha, upper, aircraft.manualPitch);
+        else if (aircraft.manualPitch < 0.0f)
+            targetAlpha = std::lerp(targetAlpha, lower, -aircraft.manualPitch);
+        targetAlpha = std::clamp(targetAlpha, lower, upper);
+    }
 
     const auto desiredUp = worldUp * std::cos(desiredBank) + glm::cross(levelNose, worldUp) * std::sin(desiredBank);
     const float rollError = std::atan2(glm::dot(desiredUp, right), glm::dot(desiredUp, up));
@@ -326,10 +364,14 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float headingRate = -glm::cross(levelTrack, acceleration).y / std::max(horizontalSpeed, 15.0f);
     // Turning around world up also rotates the airplane about its local pitch axis when banked.
     // Damp the rate relative to that turn, so the elevator can maintain the commanded lift.
-    const float turnPitchRate = -right.y * std::clamp(headingRate, -0.65f, 0.65f);
+    // Manual pitch damps relative to the flight path's whole rotation (the angle-of-attack
+    // rate) instead, so a sustained pull or loop reaches the protected angle of attack.
+    const float flowPitchRate = glm::dot(acceleration, liftDirection) / std::max(airspeed, 12.0f);
+    const float turnPitchRate = aircraft.manualPitch != 0.0f
+        ? std::clamp(flowPitchRate, -0.9f, 0.9f)
+        : -right.y * std::clamp(headingRate, -0.65f, 0.65f);
     const auto dampingRates = (angularVelocity - glm::vec3{turnPitchRate, 0, 0}) *
                               (55.0f / std::max(airspeed, 20.0f));
-    const float flowPitchRate = glm::dot(acceleration, liftDirection) / std::max(airspeed, 12.0f);
     const float recoveryPitch = result.recovering ? std::clamp(0.46f * flowPitchRate, -0.19f, 0.11f) : 0.0f;
     const float bank = std::atan2(-right.y, up.y);
     const float coordinatedRate = gravity * std::tan(std::clamp(bank, -1.12f, 1.12f)) / std::max(airspeed, 15.0f);

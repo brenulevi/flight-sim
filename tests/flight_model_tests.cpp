@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -92,15 +93,16 @@ namespace
                 require(-right.y * side > 0.5f, "A diagonal descent failed to bank into the turn");
                 require(heading * side > glm::radians(3.0f), "A diagonal descent dove before turning toward the aim");
             }
-            for (int step = 0; step < 5 * stepsPerSecond; ++step)
+            // The nose leads the flight path in a steep dive, so give the steepening one more second.
+            for (int step = 0; step < 6 * stepsPerSecond; ++step)
             {
                 physics.update(PhysicsWorld::fixedStep, stepFlight);
             }
-            const auto track = glm::normalize(physics.bodyState(entity).linearVelocity);
-            require(std::abs(std::atan2(track.x, -track.z) - yaw) < glm::radians(5.0f),
-                    "The descending flight path did not converge on the target heading");
-            require(std::abs(std::asin(track.y) - pitch) < glm::radians(8.0f),
-                    "The descending flight path did not converge on the target pitch");
+            const auto nose = physics.bodyState(entity).transform.rotation * glm::vec3{0, 0, -1};
+            require(std::abs(std::atan2(nose.x, -nose.z) - yaw) < glm::radians(5.0f),
+                    "The descending nose did not converge on the target heading");
+            require(std::abs(std::asin(nose.y) - pitch) < glm::radians(8.0f),
+                    "The descending nose did not converge on the target pitch");
         }
     }
 
@@ -126,13 +128,14 @@ namespace
             for (int step = 1; step <= 6 * stepsPerSecond; ++step)
             {
                 physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
-                const auto track = aircraft.telemetry.track;
-                const float angle = climb ? std::asin(track.y) : std::atan2(track.x, -track.z);
+                // The aim commands the nose, not the flight path.
+                const auto nose = physics.bodyState(entity).transform.rotation * glm::vec3{0, 0, -1};
+                const float angle = climb ? std::asin(nose.y) : std::atan2(nose.x, -nose.z);
                 require(!aircraft.telemetry.stalled, "A small aim change caused a stall");
                 if (step == stepsPerSecond)
-                    require(angle > glm::radians(climb ? 3.7f : 2.5f), "The flight path responded too slowly to a small aim change");
+                    require(angle > glm::radians(climb ? 3.7f : 2.5f), "The nose responded too slowly to a small aim change");
                 if (step == 6 * stepsPerSecond)
-                    require(std::abs(angle - targetAngle) < glm::radians(1.0f), "The flight path failed to settle after a small aim change");
+                    require(std::abs(angle - targetAngle) < glm::radians(1.0f), "The nose failed to settle on a small aim change");
             }
         }
     }
@@ -157,6 +160,42 @@ namespace
                     "The rudder did not return toward neutral after release");
         }
     }
+    // Holding full elevator either way flies the protected limits: no stall, and a load
+    // factor that reaches the airplane's best turn without exceeding the g limits.
+    void fullElevatorIsProtected()
+    {
+        constexpr int stepsPerSecond = static_cast<int>(1.0f / PhysicsWorld::fixedStep + 0.5f);
+        for (const float pitchInput : {1.0f, -1.0f})
+            for (const float speed : {45.0f, 60.0f, 80.0f, 110.0f})
+            {
+                entt::registry entities;
+                PhysicsWorld physics(entities);
+                AircraftStructure structure;
+                const auto entity = entities.create();
+                const Transform start{{0, 1500, 0}, glm::angleAxis(glm::radians(1.8f), glm::vec3{1, 0, 0})};
+                entities.emplace<Transform>(entity, start);
+                Aircraft aircraft;
+                structure.updateAircraft(aircraft);
+                physics.attachCompound(entity, structure.colliders(), Aircraft::mass, {.damping = 0});
+                physics.resetBody(entity, start, {0, 0, -speed}, glm::vec3{0});
+                aircraft.throttle = aircraft.enginePower = 1.0f;
+                float peakLoad = 0, worstAlpha = 0;
+                for (int step = 0; step < 6 * stepsPerSecond; ++step)
+                {
+                    aircraft.manualPitch = pitchInput;
+                    aircraft.pitchAimLocked = aircraft.keyboardSteering = true;
+                    aircraft.aim = physics.bodyState(entity).transform.rotation * glm::vec3{0, 0, -1};
+                    physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+                    require(!aircraft.telemetry.stalled, "Full elevator stalled the airplane");
+                    peakLoad = std::max(peakLoad, pitchInput * aircraft.telemetry.loadFactor);
+                    worstAlpha = std::max(worstAlpha, std::abs(aircraft.telemetry.angleOfAttack));
+                }
+                std::cout << "full elevator " << pitchInput << " at " << speed << " m/s: peak load "
+                          << peakLoad * pitchInput << " g, peak alpha " << glm::degrees(worstAlpha) << " deg\n";
+                require(peakLoad < (pitchInput > 0 ? 8.3f : 3.6f), "Full elevator exceeded the load limit");
+                if (pitchInput > 0 && speed >= 80.0f) require(peakLoad > 4.0f, "Full back elevator pulled too little");
+            }
+    }
 }
 
 int main()
@@ -167,7 +206,8 @@ int main()
         descendingAimTurnsDuringRollIn();
         smallAimChangesRespondPromptly();
         manualRudderControlsYaw();
-        std::cout << "Flight aim and manual rudder checks passed\n";
+        fullElevatorIsProtected();
+        std::cout << "Flight aim, manual rudder and full elevator checks passed\n";
         return EXIT_SUCCESS;
     }
     catch (const std::exception& error)
