@@ -17,7 +17,7 @@ namespace LandingGear
     inline constexpr float tireRadius = 0.29f;
     inline constexpr float tireHalfWidth = 0.11f;
     inline constexpr float mountDrop = 0.95f;
-    inline constexpr float maxCompression = 0.31f;
+    inline constexpr float maxCompression = 0.45f;
     inline constexpr float probeStartAboveHub = 0.35f;
     inline constexpr float parkedHeight = -hubs[0].y + tireRadius - 0.07f;
     inline constexpr std::size_t maxWheels = 8;

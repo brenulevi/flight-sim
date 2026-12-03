@@ -207,6 +207,7 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const auto up = rotation * worldUp;
     const auto localVelocity = inverse * body.linearVelocity;
     const auto angularVelocity = inverse * body.angularVelocity;
+    const float yawRate = std::abs(angularVelocity.y);
     const float altitude = std::max(0.0f, body.transform.position.y);
     const float densityRatio = std::exp(-altitude / 8500.0f);
     const float density = seaLevelDensity * densityRatio;
@@ -301,6 +302,16 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float lateralAcceleration = glm::dot(liftDemand, trackRight);
     // A descending aim still needs lateral steering, even when the pitch demand unloads the wings.
     const float bankCommand = std::atan2(lateralAcceleration, std::max(4.0f, pathAcceleration));
+    const float targetPathAngle = std::asin(std::clamp(pathAim.y, -1.0f, 1.0f));
+    const float descentError = pathAngle - targetPathAngle;
+    const float steepDive = cursorSteering && !result.recovering ?
+        glm::smoothstep(glm::radians(42.0f), glm::radians(59.0f), -targetPathAngle) *
+        glm::smoothstep(glm::radians(3.0f), glm::radians(27.0f), descentError) *
+        glm::smoothstep(2.0f, 12.0f, std::abs(lateralAcceleration)) : 0.0f;
+    // A steep diagonal dive can bank past vertical to aim the lift into the descent.
+    const float diveBankLimit = glm::radians(110.0f);
+    const float diveBank = std::clamp(std::atan2(lateralAcceleration, std::max(-gravity, pathAcceleration)),
+                                      -diveBankLimit, diveBankLimit);
 
     // Reserve vertical lift before banking. Predict some of the commanded bank so the elevator
     // starts compensating before the wings reach the requested angle.
@@ -309,13 +320,14 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
                                                 std::max(liftBudget, 1.0f), 0.0f, 1.0f));
     // At the lift limit, still lean a little into a lateral aim so the turn starts while climbing.
     const float bankWithReserve = std::min(glm::radians(64.0f), std::max(bankLimit, glm::radians(10.0f)));
-    float desiredBank = std::clamp(bankCommand, -bankWithReserve, bankWithReserve);
+    const float coordinatedBank = std::clamp(bankCommand, -bankWithReserve, bankWithReserve);
+    float desiredBank = std::lerp(coordinatedBank, diveBank, steepDive);
     const float liftUp = std::clamp(liftDirection.y / std::max(0.2f, std::cos(pathAngle)), 0.45f, 1.0f);
-    const float predictedLiftUp = std::lerp(liftUp, std::min(liftUp, std::cos(desiredBank)), 0.5f);
+    const float predictedLiftUp = std::lerp(liftUp, std::min(liftUp, std::cos(coordinatedBank)), 0.5f);
     // Keep positive lift in a steep descending turn so banking redirects the flight path.
     // Partial weight support still lets the airplane descend while it rolls in.
     const float turnWeight = aircraft.keyboardSteering || result.recovering ? 0.0f :
-        glm::smoothstep(glm::radians(12.0f), glm::radians(50.0f), std::abs(desiredBank));
+        glm::smoothstep(glm::radians(12.0f), glm::radians(50.0f), std::abs(coordinatedBank));
     const float descentSupport = 0.5f * gravity * std::cos(pathAngle);
     const float verticalLiftDemand = std::lerp(pathAcceleration, std::max(pathAcceleration, descentSupport), turnWeight);
     const auto loadsFor = [&](glm::vec3 commands) {
@@ -337,17 +349,17 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
         {
             // Leave a margin below the stall angle. At high airspeed the load limit can
             // require an even smaller angle of attack.
-            const float lower = std::clamp(alphaForLift(-3.0f * mass * gravity), -protectedAlpha, protectedAlpha);
-            const float upper = std::clamp(alphaForLift(7.5f * mass * gravity), -protectedAlpha, protectedAlpha);
+            const float maneuverAlpha = criticalAlpha * 0.86f;
+            const float lower = std::clamp(alphaForLift(-3.0f * mass * gravity), -protectedAlpha, maneuverAlpha);
+            const float upper = std::clamp(alphaForLift(7.5f * mass * gravity), -protectedAlpha, maneuverAlpha);
             const float command = std::clamp(aircraft.manualPitch, -1.0f, 1.0f);
             targetAlpha = std::lerp(std::clamp(targetAlpha, lower, upper), command > 0.0f ? upper : lower, std::abs(command));
 
-            // Unload before a sustained climb bleeds away the airspeed needed to recover.
-            const float climb = glm::smoothstep(0.30f, 0.85f, airflow.y);
+            // Ease the pull toward zero lift when the wing is running out of lift in the climb.
             const float liftToWeight = liftBudget / (mass * gravity);
-            const float reserve = 0.85f + 1.60f * climb;
-            const float pitchAuthority = glm::smoothstep(reserve, reserve + 0.60f, liftToWeight);
-            const float unloadAlpha = -0.60f * protectedAlpha * climb;
+            const float reserve = 0.40f + 0.45f * std::max(airflow.y, 0.0f);
+            const float pitchAuthority = glm::smoothstep(reserve, reserve + 0.38f, liftToWeight);
+            const float unloadAlpha = std::clamp(alphaForLift(0.0f), lower, upper);
             targetAlpha = std::min(targetAlpha, std::lerp(unloadAlpha, upper, pitchAuthority));
         }
         else
@@ -355,14 +367,19 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
             // Leave a stall margin for bank compensation while allowing direct climb and dive commands.
             const float unbankedAlpha = alphaForLift(mass * pathAcceleration);
             targetAlpha = std::clamp(targetAlpha, std::min(unbankedAlpha, -protectedAlpha), std::max(unbankedAlpha, protectedAlpha));
+            // Apply only the component of the commanded acceleration that the wings can produce at the current bank.
+            const float diveLift = mass * std::clamp(glm::dot(liftDemand, liftDirection), 0.0f, 6.5f * gravity);
+            const float diveAlpha = std::clamp(alphaForLift(diveLift + liftBias), -protectedAlpha, protectedAlpha);
+            targetAlpha = std::lerp(targetAlpha, diveAlpha, steepDive);
         }
 
         // Cursor steering can deliberately pitch through the stall warning. Protected pitch
         // assists recovery even while the key is held.
         const bool pitchingIntoStall = std::copysign(1.0f, alpha) * (aim.y - forward.y) > std::sin(glm::radians(5.0f));
-        if (result.telemetry.stalled && (protectedPitch || !pitchingIntoStall || separation > 0.5f))
+        const bool spinning = std::abs(beta) > glm::radians(35.0f) && yawRate > 0.55f;
+        if (spinning || (result.telemetry.stalled && (protectedPitch || !pitchingIntoStall || separation > 0.5f)))
             result.recovering = true;
-        else if (std::abs(alpha) < criticalAlpha * 0.60f && std::abs(beta) < glm::radians(12.0f))
+        else if (std::abs(alpha) < criticalAlpha * 0.60f && std::abs(beta) < glm::radians(12.0f) && yawRate < 0.45f)
             result.recovering = false;
         if (result.recovering)
         {
@@ -395,7 +412,11 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
 
     const bool playerRecovery = noseCommand && result.recovering;
     const auto desiredUp = worldUp * std::cos(desiredBank) + glm::cross(levelNose, worldUp) * std::sin(desiredBank);
-    const float rollError = std::atan2(glm::dot(desiredUp, right), glm::dot(desiredUp, up));
+    // During a manual pull or rudder maneuver, damp roll rate without leveling the wings.
+    const bool manualManeuver = noseCommand && !playerRecovery && (protectedPitch || aircraft.manualYaw != 0.0f);
+    // In a spin, use the surfaces to arrest rotation before asking them to level the wings.
+    const float leveling = playerRecovery ? 1.0f - separation * glm::smoothstep(0.45f, 1.0f, yawRate) : 1.0f;
+    const float rollError = manualManeuver ? 0.0f : leveling * std::atan2(glm::dot(desiredUp, right), glm::dot(desiredUp, up));
 
     const float authority = std::lerp(1.0f, 0.32f, separation) * std::cos(beta);
     const float elevatorAuthority = aircraft.autopilotSteering ? std::lerp(1.0f, 0.68f, separation) * std::cos(beta) : 1.0f;
@@ -404,16 +425,18 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float horizontalSpeed = std::hypot(body.linearVelocity.x, body.linearVelocity.z);
     const float headingRate = -glm::cross(levelTrack, acceleration).y / std::max(horizontalSpeed, 15.0f);
     const float flowPitchRate = glm::dot(acceleration, liftDirection) / std::max(airspeed, 12.0f);
-    // Damp against the flight path's pitch rate during a protected pull or push. Cursor
-    // steering instead accounts for the pitch rotation of a coordinated banked turn.
-    const float turnPitchRate = protectedPitch && !playerRecovery
-        ? std::clamp(flowPitchRate, -0.9f, 0.9f)
-        : -right.y * std::clamp(headingRate, -0.65f, 0.65f);
+    // Follow the flight path's pitch rate through manual pulls and steep dives.
+    // Ordinary cursor turns use the pitch rotation of a coordinated banked turn.
+    const float coordinatedPitchRate = -right.y * std::clamp(headingRate, -0.65f, 0.65f);
+    const float flightPathPitchRate = std::clamp(flowPitchRate, -0.9f, 0.9f);
+    const float turnPitchRate = protectedPitch && !playerRecovery ? flightPathPitchRate :
+        std::lerp(coordinatedPitchRate, flightPathPitchRate, playerRecovery ? 0.0f : steepDive);
     const auto dampingRates = (angularVelocity - glm::vec3{turnPitchRate, 0, 0}) *
                               (55.0f / std::max(airspeed, 20.0f));
     const float recoveryPitch = result.recovering ? std::clamp(0.46f * flowPitchRate, -0.19f, 0.11f) : 0.0f;
     const float bank = std::atan2(-right.y, up.y);
-    const float coordinatedRate = gravity * std::tan(std::clamp(bank, -1.12f, 1.12f)) / std::max(airspeed, 15.0f);
+    const float coordinatedRate = manualManeuver ? 0.0f :
+        gravity * std::tan(std::clamp(bank, -1.12f, 1.12f)) / std::max(airspeed, 15.0f);
     const auto localAim = inverse * aim;
     // The sideways component of the nose-to-target rotation drives the rudder in body axes.
     // It still points toward the target when the wings are steeply banked.
@@ -424,8 +447,8 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
     const float pathRudder = aircraft.autopilotSteering && !aircraft.grounded ?
         0.052f * std::clamp(std::atan2(localAim.x, -localAim.z), -0.7f, 0.7f) * (1.0f - separation) : 0.0f;
     const float bankGain = cursorSteering ? 0.35f : 0.25f;
-    // Brake the extra yaw rate from direct cursor steering as the nose approaches the target.
-    const float yawDamping = cursorSteering && !playerRecovery ? 0.24f : 0.080f;
+    // Brake yaw during spin recovery and as the nose approaches a direct cursor target.
+    const float yawDamping = cursorSteering || playerRecovery ? 0.24f : 0.080f;
 
     // Desired moments of the reference airplane, as body-axis angular accelerations.
     const float stallPitch = aircraft.autopilotSteering ? 0.035f * separation * std::copysign(wingFraction, alpha) : 0.0f;

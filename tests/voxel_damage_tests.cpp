@@ -6,6 +6,7 @@
 #include <glm/geometric.hpp>
 #include "flight/aircraft_structure.h"
 #include "flight/flight_world.h"
+#include "terrain/airfield.h"
 #include "terrain/terrain_collision.h"
 #include "effects/aircraft_debris.h"
 
@@ -214,9 +215,23 @@ namespace
         {
             const auto& particle=debris.system()->particles()[i];
             const glm::vec3 rebound{expected[i].x,-expected[i].y*particle.collision.restitution,expected[i].z};
-            require(glm::distance(particle.velocity-scatter[i],rebound)<1e-4f,
-                    "Crash debris did not carry motion along the terrain and bounce away from it");
+            require(glm::distance(particle.velocity,rebound)<1e-4f && particle.velocity.y<1.0f,
+                    "Crash debris lost inherited motion or launched above the ground");
         }
+
+        const Terrain runway{42617u,false,true};
+        const glm::vec3 ground{Airfield::centerX,Airfield::elevation,Airfield::startZ};
+        const AircraftVoxel chip{{0,0,0},1,0};
+        const BodyState falling{{ground+glm::vec3{0,0.2f,0}},{0,-60,-45},{0,0,0}};
+        debris.clear();
+        debris.emit(std::span{&chip,1},falling,{ground,{0,1,0},0,falling.linearVelocity},{},{});
+        debris.step(1.0f/60,runway);
+        const auto& particle=debris.system()->particles().front();
+        require(particle.velocity.y>=0 && particle.velocity.y<1.0f && particle.velocity.z<-20.0f,
+                "An airborne fragment bounced too hard or stopped sliding on first contact");
+        for (int step=0; step<60; ++step) debris.step(1.0f/60,runway);
+        require(particle.settled && std::abs(particle.position.y-ground.y-particle.radius)<1e-4f,
+                "Crash debris did not settle on the runway");
     }
 
     void fatalDestruction()
@@ -237,7 +252,9 @@ namespace
         debris.emit(voxels,body,impact,rotations,structure.pivots(),true);
         require(debris.system()->particles().size()==total,"Fatal debris did not represent every source voxel");
         for (const auto& p : debris.system()->particles())
-            require(p.shape==ParticleShape::Voxel && p.velocity.y>0 && std::abs(p.radius-0.05f)<1e-5f,"Fatal voxel debris has the wrong size, shape, or launch velocity");
+            require(p.shape==ParticleShape::Voxel && p.velocity.y>=0 && p.velocity.y<3.0f &&
+                    glm::length(glm::vec2{p.velocity.x,p.velocity.z})<1e-4f && std::abs(p.radius-0.05f)<1e-5f,
+                    "Fatal voxel debris has the wrong size, shape, or rebound velocity");
         debris.step(1.0f/60,terrain);
         require(debris.system()->particles().size()==total,"Fatal debris expired before its lifetime");
         debris.clear();

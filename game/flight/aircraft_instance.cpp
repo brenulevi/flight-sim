@@ -815,6 +815,7 @@ void AircraftInstance::spawnFragments(std::vector<AircraftFragment>& fragments, 
         // A compound of merged voxel boxes keeps a torn wing shaped like a wing, so it
         // tumbles and slides instead of rolling like a crate.
         physics_.attachCompound(e,fragment.voxels.boxes(voxelDensities(),-center),mass,{.friction=0.6f,.restitution=0,.damping=0.04f});
+        physics_.setStaticContactResponse(e,{.restitution=0.02f});
         const auto offset=worldCenter-(body.transform.position+body.transform.rotation*body.centerOfMass);
         physics_.resetBody(e,{worldCenter,orientation},body.linearVelocity+glm::cross(body.angularVelocity,offset),body.angularVelocity);
         debris_.push_back({e,16});

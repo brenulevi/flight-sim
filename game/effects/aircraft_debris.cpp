@@ -13,7 +13,7 @@ void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState
                           const StaticImpact& impact, std::span<const glm::quat> rotations,
                           std::span<const glm::vec3> pivots, bool terrainContact)
 {
-    constexpr float restitution = 0.22f;
+    constexpr float restitution = 0.015f;
     heights_.clear();
     std::vector<ParticleSpawn> burst;
     burst.reserve(std::min(voxels.size(),capacity));
@@ -32,20 +32,24 @@ void AircraftDebris::emit(std::span<const AircraftVoxel> voxels, const BodyState
         const auto worldOffset=body.transform.rotation*local;
         const auto world=body.transform.position+worldOffset;
         const auto arm=worldOffset-centerOfMassOffset;
-        auto inheritedVelocity=body.linearVelocity+glm::cross(body.angularVelocity,arm);
+        auto velocity=body.linearVelocity+glm::cross(body.angularVelocity,arm);
         if (terrainContact)
         {
-            // Rebound off the contact plane while keeping the motion along it.
-            const float incoming=std::min(0.0f,glm::dot(inheritedVelocity,impact.normal));
-            inheritedVelocity-=impact.normal*((1.0f+restitution)*incoming);
+            // Keep the motion along the contact plane and absorb nearly all of the impact into it.
+            const float incoming=std::min(0.0f,glm::dot(velocity,impact.normal));
+            velocity-=impact.normal*((1.0f+restitution)*incoming);
         }
-        const auto jitter=glm::vec3{sample()*2-1,sample()*2-1,sample()*2-1};
-        const auto offset=world-impact.point;
-        const auto radial=offset-impact.normal*glm::dot(offset,impact.normal);
-        const auto direction=radial/std::max(1.0f,glm::length(radial));
+        else
+        {
+            const auto jitter=glm::vec3{sample()*2-1,sample()*2-1,sample()*2-1};
+            const auto offset=world-impact.point;
+            const auto radial=offset-impact.normal*glm::dot(offset,impact.normal);
+            const auto direction=radial/std::max(1.0f,glm::length(radial));
+            velocity+=impact.normal*(4+sample()*7)*energy+direction*(3+sample()*9)*energy+jitter*(2*energy);
+        }
         ParticleSpawn particle;
         particle.position=world+impact.normal*0.08f;
-        particle.velocity=inheritedVelocity+impact.normal*(4+sample()*7)*energy+direction*(3+sample()*9)*energy+jitter*(2*energy);
+        particle.velocity=velocity;
         particle.color={AirplaneMesh::voxelColors()[voxel.material],1};
         particle.radius=particle.endRadius=AirplaneMesh::voxelSize*0.5f;
         particle.lifetime=5+sample()*3;

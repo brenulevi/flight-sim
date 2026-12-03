@@ -96,20 +96,21 @@ namespace
                 "A normal taxi or takeoff damaged the aircraft");
     }
 
-    void landAndBrake(RunwayFlight& flight)
+    void landAndBrake(RunwayFlight& flight, float height, float sink)
     {
-        flight.setupApproach(3.0f, 2.5f);
+        flight.setupApproach(height, sink);
         for (int i = 0; i < 3 * 60 && !flight.aircraft.grounded; ++i) flight.frame();
-        require(flight.aircraft.grounded && flight.aircraft.failedGear == 0,
-                "The gear did not support a gentle touchdown");
+        require(flight.aircraft.grounded && flight.aircraft.failedGear == 0 && !flight.aircraft.crashed,
+                "The gear did not support the runway touchdown");
         flight.aircraft.wheelBrake = true;
         flight.advance(12 * 60);
         const auto stopped = flight.body();
         require(flight.aircraft.grounded && glm::length(stopped.linearVelocity) < 0.2f &&
                 Airfield::runway(stopped.transform.position.x, stopped.transform.position.z),
                 "Wheel brakes did not stop the aircraft on the runway");
-        require(flight.aircraft.failedGear == 0 && flight.plane.structure().count() == flight.intactVoxels,
-                "A gentle landing or braking run damaged the aircraft");
+        require(flight.aircraft.failedGear == 0 && !flight.aircraft.crashed &&
+                flight.plane.structure().count() == flight.intactVoxels,
+                "A runway landing or braking run damaged the aircraft");
     }
 
     void hardLandingAndReset(RunwayFlight& flight)
@@ -142,7 +143,8 @@ int main()
     {
         RunwayFlight flight;
         parkTaxiAndTakeOff(flight);
-        landAndBrake(flight);
+        landAndBrake(flight, 3.0f, 2.5f);
+        landAndBrake(flight, 0.9f, 5.5f);
         hardLandingAndReset(flight);
         std::cout << "Runway start, taxi, takeoff, landing, brakes, gear failure, and restart passed\n";
         return EXIT_SUCCESS;

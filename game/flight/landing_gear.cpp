@@ -33,6 +33,7 @@ namespace LandingGear
 
     Forces calculate(const Terrain& terrain, const BodyState& body, Aircraft& aircraft)
     {
+        constexpr float maxSinkSpeed = 8.0f;
         Forces result;
         aircraft.grounded = false;
         const auto rotation = body.transform.rotation;
@@ -59,7 +60,7 @@ namespace LandingGear
             const auto arm = point - center;
             const auto velocity = body.linearVelocity + glm::cross(body.angularVelocity, arm);
             // Yield before the airframe touches down so a hard impact still reaches the crush model.
-            if (compression > maxCompression || velocity.y < -5.0f)
+            if (compression > maxCompression || velocity.y < -maxSinkSpeed)
             {
                 aircraft.failedGear |= wheel;
                 continue;
@@ -67,7 +68,8 @@ namespace LandingGear
             const bool standardWheel = aircraft.standardGear & wheel;
             const float spring = standardWheel ? 52000.0f : 34000.0f;
             const float damping = standardWheel ? 4100.0f : 2900.0f;
-            const float load = std::clamp(spring * compression - damping * velocity.y, 0.0f, spring * 0.36f);
+            const float maxLoad = standardWheel ? 34000.0f : 22000.0f;
+            const float load = std::clamp(spring * compression - damping * velocity.y, 0.0f, maxLoad);
             result.compression[i] = compression;
             if (load <= 0.0f) continue;
             aircraft.grounded = true;

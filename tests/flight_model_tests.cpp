@@ -140,6 +140,46 @@ namespace
         }
     }
 
+    void diagonalDiveReachesCursor()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        const Transform start{{0, 1800, 0}, glm::angleAxis(glm::radians(1.8f), glm::vec3{1, 0, 0})};
+        entities.emplace<Transform>(entity, start);
+        physics.attachCompound(entity, structure.colliders(), structure.mass(), {.damping = 0});
+        constexpr int stepsPerSecond = static_cast<int>(1.0f / PhysicsWorld::fixedStep + 0.5f);
+        struct Dive
+        {
+            float speed;
+            float pitch;
+            float heading;
+            float eightSecondError;
+        };
+        const Dive dives[]{{35, -55, 45, 3}, {55, -55, 45, 5}, {90, -72, 75, 9}};
+        for (const auto& dive : dives)
+            for (const float side : {-1.0f, 1.0f})
+            {
+                Aircraft aircraft;
+                structure.updateAircraft(aircraft);
+                const float yaw = side * glm::radians(dive.heading);
+                const float pitch = glm::radians(dive.pitch);
+                aircraft.aim = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+                physics.resetBody(entity, start, {0, 0, -dive.speed}, glm::vec3{0});
+                for (int step = 1; step <= 14 * stepsPerSecond; ++step)
+                {
+                    physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+                    require(!aircraft.telemetry.stalled, "A steep diagonal cursor target stalled the airplane");
+                    if (step != 8 * stepsPerSecond && step < 12 * stepsPerSecond) continue;
+                    const auto nose = physics.bodyState(entity).transform.rotation * glm::vec3{0, 0, -1};
+                    const float tolerance = step == 8 * stepsPerSecond ? dive.eightSecondError : 3.5f;
+                    require(glm::dot(nose, aircraft.aim) > std::cos(glm::radians(tolerance)),
+                            "The nose failed to converge on a lower-left or lower-right cursor target");
+                }
+            }
+    }
+
     void manualRudderControlsYaw()
     {
         const BodyState body{.linearVelocity = {0, 0, -55}};
@@ -178,6 +218,48 @@ namespace
             const auto torque = glm::conjugate(body.transform.rotation) * forces.torque;
             require(forces.surfaces.rudder * side > 0.03f && torque.y * side < -1.0f,
                     "A sideways cursor target did not yaw the banked aircraft with the rudder");
+        }
+    }
+
+    void manualRudderWorksAtKnifeEdge()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        entities.emplace<Transform>(entity);
+        physics.attachCompound(entity, structure.colliders(), structure.mass(), {.damping = 0});
+
+        for (const float bank : {-1.0f, 1.0f})
+        {
+            const auto rotation = glm::angleAxis(bank * glm::half_pi<float>(), glm::vec3{0, 0, -1});
+            const auto initialRight = rotation * glm::vec3{1, 0, 0};
+            for (const float rudder : {-1.0f, 1.0f})
+            {
+                Aircraft aircraft;
+                structure.updateAircraft(aircraft);
+                aircraft.keyboardSteering = true;
+                aircraft.manualYaw = rudder;
+                physics.resetBody(entity, {{0, 1000, 0}, rotation}, {0, 0, -65}, glm::vec3{0});
+
+                constexpr int steps = static_cast<int>(0.6f / PhysicsWorld::fixedStep);
+                for (int step = 0; step < steps; ++step)
+                {
+                    physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+                    const auto attitude = physics.bodyState(entity).transform.rotation;
+                    const auto right = attitude * glm::vec3{1, 0, 0};
+                    const auto nose = attitude * glm::vec3{0, 0, -1};
+                    const auto bankReference = glm::normalize(initialRight - nose * glm::dot(initialRight, nose));
+                    require(glm::dot(right, bankReference) > glm::cos(glm::radians(15.0f)),
+                            "The rudder assist rolled the wings toward level");
+                    if (step == steps / 3)
+                        require(rudder * glm::dot(nose, initialRight) > glm::sin(glm::radians(0.5f)),
+                                "Rudder input at 90 degrees of bank did not yaw promptly");
+                }
+                const auto nose = physics.bodyState(entity).transform.rotation * glm::vec3{0, 0, -1};
+                require(rudder * glm::dot(nose, initialRight) > glm::sin(glm::radians(4.0f)),
+                        "The rudder did not yaw toward the commanded side while banked 90 degrees");
+            }
         }
     }
 
@@ -227,6 +309,71 @@ namespace
         const auto forces = calculateFlightForces(body, aircraft, PhysicsWorld::fixedStep);
         require(forces.telemetry.stalled && forces.torque.x > 0.0f,
                 "The angle-of-attack limit overrode a nose-up cursor target");
+    }
+
+    void heldPitchCompletesInsideLoop()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        const Transform start{{0, 1000, 0}, glm::angleAxis(glm::radians(1.8f), glm::vec3{1, 0, 0})};
+        entities.emplace<Transform>(entity, start);
+        physics.attachCompound(entity, structure.colliders(), structure.mass(), {.damping = 0});
+        physics.resetBody(entity, start, {0, 0, -75}, glm::vec3{0});
+
+        Aircraft aircraft;
+        structure.updateAircraft(aircraft);
+        aircraft.keyboardSteering = aircraft.pitchAimLocked = true;
+        aircraft.manualPitch = 1.0f;
+        aircraft.throttle = aircraft.enginePower = 1.0f;
+        float lastAngle = 0.0f;
+        float loopAngle = 0.0f;
+        float peakLoad = 0.0f;
+        constexpr int steps = static_cast<int>(18.0f / PhysicsWorld::fixedStep);
+        for (int step = 0; step < steps && loopAngle < glm::two_pi<float>(); ++step)
+        {
+            physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+            const auto body = physics.bodyState(entity);
+            const auto velocity = body.linearVelocity;
+            const float angle = std::atan2(velocity.y, -velocity.z);
+            loopAngle += std::remainder(angle - lastAngle, glm::two_pi<float>());
+            lastAngle = angle;
+            peakLoad = std::max(peakLoad, aircraft.telemetry.loadFactor);
+            require(!aircraft.telemetry.stalled, "The aircraft stalled during a powered loop");
+            require(std::abs(velocity.x) < 0.15f * glm::length(velocity), "The aircraft yawed out of the loop plane");
+        }
+        require(loopAngle >= glm::two_pi<float>() && peakLoad > 4.0f,
+                "Holding nose-up pitch did not complete a high-load inside loop");
+    }
+
+    void recoversFromFlatSpin()
+    {
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftStructure structure;
+        const auto entity = entities.create();
+        entities.emplace<Transform>(entity);
+        physics.attachCompound(entity, structure.colliders(), structure.mass(), {.damping = 0});
+
+        for (const float side : {-1.0f, 1.0f})
+        {
+            Aircraft aircraft;
+            structure.updateAircraft(aircraft);
+            aircraft.keyboardSteering = aircraft.pitchAimLocked = true;
+            aircraft.manualPitch = -1.0f;
+            physics.resetBody(entity, {{0, 1000, 0}, {1, 0, 0, 0}}, {side * 7.0f, -26, -6}, {0, side * 1.2f, 0});
+            constexpr int steps = static_cast<int>(4.0f / PhysicsWorld::fixedStep);
+            for (int step = 0; step < steps; ++step)
+            {
+                physics.update(PhysicsWorld::fixedStep, [&](float seconds) { stepAircraft(physics, entity, aircraft, seconds); });
+                if (step == 0) require(aircraft.telemetry.stalled && aircraft.recovering,
+                                       "The spin scenario did not start in stall recovery");
+            }
+            const auto body = physics.bodyState(entity);
+            require(!aircraft.telemetry.stalled && !aircraft.recovering && glm::length(body.angularVelocity) < 0.45f,
+                    "The airplane failed to break a flat spin and regain controlled flight");
+        }
     }
 
     void sustainedCursorTurnKeepsWingsAttached()
@@ -334,10 +481,14 @@ int main()
     {
         diagonalAimKeepsRollAuthority();
         descendingAimTurnsDuringRollIn();
+        diagonalDiveReachesCursor();
         smallAimChangesRespondPromptly();
         manualRudderControlsYaw();
+        manualRudderWorksAtKnifeEdge();
         cursorCommandsRudderWithoutAilerons();
         heldPitchStaysInsideFlightEnvelope();
+        heldPitchCompletesInsideLoop();
+        recoversFromFlatSpin();
         cursorPitchKeepsAuthorityAtStall();
         sustainedCursorTurnKeepsWingsAttached();
         cursorRecoversFromBankedStall();
