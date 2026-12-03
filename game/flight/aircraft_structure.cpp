@@ -96,7 +96,6 @@ const AeroModel& AeroModel::stock()
 AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
 {
     const auto& design = blueprint ? *blueprint : AircraftBlueprint::stock();
-    stock_ = design.isStock();
     layout_ = design.layout();
     for (std::size_t i = 0; i < design.partCount(); ++i) original_.push_back(design.part(i));
     parts_ = original_;

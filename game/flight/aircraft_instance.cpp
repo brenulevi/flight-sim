@@ -29,9 +29,6 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
     startingRounds_ = roundsAboard_ = blueprint ? blueprint->loadoutCapacity().loadedRounds(layout.loadout) : aircraftWeapon.ammunition;
     const auto parts = structure_.partCount();
     const auto pivots = structure_.pivots();
-    const bool smooth = material && structure_.stockAppearance();
-    std::optional<AirplaneMesh> meshes;
-    if (smooth) meshes.emplace();
     const auto create=[&](auto mesh,entt::entity parent,glm::vec3 position) {
         const auto e=entities_.create();
         entities_.emplace<Transform>(e,Transform{position});
@@ -44,18 +41,14 @@ AircraftInstance::AircraftInstance(entt::registry& entities, PhysicsWorld& physi
     if (material)
         for (std::size_t i = 0; i < parts; ++i)
         {
-            if (smooth && i == 0) originalMeshes_[i] = meshes->airframe();
-            else if (smooth && i <= 4) originalMeshes_[i] = meshes->surface(i - 1);
-            else if (structure_.part(i).count()) originalMeshes_[i] = AirplaneMesh::uploadVoxels(structure_.part(i), -pivots[i]);
+            if (structure_.part(i).count())
+                originalMeshes_[i] = AirplaneMesh::uploadVoxels(structure_.part(i), -pivots[i]);
         }
     entity_ = create(originalMeshes_[0], entt::null, glm::vec3{0});
     auto& aircraft = entities_.emplace<Aircraft>(entity_);
     damageRandom_.seed(entt::to_integral(entity_) + 7u);
     aircraft.aim = directionFromAngles(-0.5f, 0);
     aircraft.fuelLiters = startingFuelLiters_;
-    if (smooth)
-        for (std::size_t i = 0; i < 2; ++i)
-            stockWings_.push_back(create(meshes->wing(i), entity_, AirplaneMesh::wingCenters[i]));
     for (std::size_t i = 1; i < parts; ++i)
         surfaces_.push_back(create(originalMeshes_[i], entity_, pivots[i]));
     if (material)
@@ -99,7 +92,6 @@ AircraftInstance::~AircraftInstance()
     for (const auto model : propellerModels_) entities_.destroy(model);
     for (const auto wheel : wheels_) entities_.destroy(wheel);
     for (const auto surface : surfaces_) entities_.destroy(surface);
-    for (const auto wing : stockWings_) entities_.destroy(wing);
     entities_.destroy(entity_);
 }
 
@@ -107,8 +99,6 @@ void AircraftInstance::setVisible(bool visible)
 {
     for (std::size_t i = 0; i < structure_.partCount(); ++i)
         if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i))) renderer->visible = visible && bool(renderer->mesh);
-    for (const auto wing : stockWings_)
-        if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = visible && !voxelAirframe_;
     animate();
 }
 
@@ -147,7 +137,6 @@ void AircraftInstance::restoreStructure()
     explosions_.clear();
     state().leakingTanks = state().burningTanks = state().detonatedBoxes = 0;
     structure_.reset();
-    voxelAirframe_ = false;
     for (std::size_t i = 0; i < structure_.partCount(); ++i)
     {
         if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i)))
@@ -157,8 +146,6 @@ void AircraftInstance::restoreStructure()
         }
         meshedCounts_[i] = structure_.part(i).count();
     }
-    for (const auto wing : stockWings_)
-        if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = true;
     damageRevision_ = 0;
     damageMask_.clear();
 }
@@ -776,13 +763,6 @@ void AircraftInstance::refreshDamageMeshes()
         const auto count=structure_.part(i).count();
         if (count==meshedCounts_[i]) continue;
         meshedCounts_[i]=count;
-        if (i == 0 && !voxelAirframe_)
-        {
-            // The smooth stock airframe and wings give way to the voxels that remain.
-            voxelAirframe_ = true;
-            for (const auto wing : stockWings_)
-                if (auto* renderer = entities_.try_get<MeshRenderer>(wing)) renderer->visible = false;
-        }
         if (auto* renderer = entities_.try_get<MeshRenderer>(partEntity(i)))
         {
             renderer->visible = count != 0;
@@ -894,8 +874,7 @@ void AircraftInstance::animate()
     const auto* root = entities_.try_get<MeshRenderer>(entity_);
     if (!root) return;
     const auto& aircraft = state();
-    const bool shown = !aircraft.obliterated && (root->visible ||
-        (!stockWings_.empty() && entities_.get<MeshRenderer>(stockWings_[0]).visible));
+    const bool shown = !aircraft.obliterated && root->visible;
     for (std::size_t i = 0; i < propellerModels_.size(); ++i)
     {
         const bool attached = i < aircraft.aero.engines.size() && aircraft.aero.engines[i].health > 0;

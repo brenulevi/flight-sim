@@ -1134,8 +1134,20 @@ namespace
         camera.updateChase(aircraft.transform(), aircraft.state(), world.crashPoint(), 0);
         RenderQueue parts;
         collectRenderItems(entities, parts);
-        constexpr std::size_t aircraftAndCubeMeshes = 12; // Airframe, two stock wings, four control surfaces, engine, three wheels, cube.
+        constexpr std::size_t aircraftAndCubeMeshes = 10; // Airframe with wings, four control surfaces, propeller, three wheels, cube.
         require(parts.size() == aircraftAndCubeMeshes, "Aircraft parts, wheels and cube are not ordinary mesh-renderer entities");
+        const auto voxelIndexCount = [&](std::size_t part) {
+            return aircraft.structure().part(part).mesh(AirplaneMesh::voxelColors()).indices.size();
+        };
+        const auto initialAirframe = entities.get<MeshRenderer>(aircraft.entity()).mesh;
+        require(initialAirframe && static_cast<std::size_t>(initialAirframe->indexCount()) == voxelIndexCount(0),
+                "Intact stock airframe does not use its voxel mesh");
+        for (std::size_t i = 0; i < aircraft.surfaces().size(); ++i)
+        {
+            const auto& mesh = entities.get<MeshRenderer>(aircraft.surfaces()[i]).mesh;
+            require(mesh && static_cast<std::size_t>(mesh->indexCount()) == voxelIndexCount(i + 1),
+                    "Intact stock control surface does not use its voxel mesh");
+        }
         std::map<std::uint64_t, glm::mat4> initialModels;
         for (const auto& part : parts) initialModels.emplace(part.mesh.id(), part.model);
         aircraft.state().surfaces = {0.1f,0.2f,0.05f};
@@ -1241,6 +1253,8 @@ namespace
         require(!aircraft.state().crashed && aircraft.state().integrity.wingFraction(1)<0.999f,
                 "Wingtip damage did not preserve partial flight");
         require(aircraft.state().integrity.wingFraction(0)>0.999f,"Wingtip damage removed the opposite wing");
+        require(entities.get<MeshRenderer>(aircraft.entity()).mesh != initialAirframe,
+                "Wingtip damage did not rebuild the airframe voxel mesh");
         camera.updateChase(aircraft.transform(),aircraft.state(),world.crashPoint(),0);
         draw(false);
         // Sever a spar and render the independent voxel fragment.
@@ -1277,10 +1291,10 @@ namespace
         for (int step=0; step<240 && aircraft.state().aero.mass>dryMass-0.1f; ++step) world.update(1.0f/120);
         require(aircraft.state().aero.mass<dryMass-0.1f,"Terrain impact did not remove aircraft voxels");
         require(aircraft.debrisCount()<=48,"Crash exceeded the debris body budget");
-        for (const auto wing : aircraft.wings())
+        for (const auto surface : aircraft.surfaces())
         {
-            require(entities.get<Parent>(wing).entity==aircraft.entity(),"Retained wing volume lost its parent");
-            require(entities.all_of<MeshRenderer>(wing),"Crash removed the wing's mesh renderer");
+            require(entities.get<Parent>(surface).entity==aircraft.entity(),"Control surface lost its parent");
+            require(entities.all_of<MeshRenderer>(surface),"Crash removed the control surface's mesh renderer");
         }
         const auto point = world.crashPoint();
         require(world.terrain().heightAt(point.x,point.z) < baseline.heightAt(point.x,point.z)-0.5f,
@@ -1293,8 +1307,8 @@ namespace
         aircraft.reset();
         require(!aircraft.state().crashed && world.physics().dynamicBodyPositions().size() == 2,
                 "Reset did not restore the complete airplane rigid body");
-        for (const auto wing : aircraft.wings())
-            require(entities.get<Parent>(wing).entity == aircraft.entity(),"Reset did not restore wing parenting");
+        require(entities.get<MeshRenderer>(aircraft.entity()).mesh == initialAirframe,
+                "Reset did not restore the intact voxel mesh");
         require(aircraft.state().integrity.wingFraction(0)>0.999f && aircraft.state().integrity.wingFraction(1)>0.999f,
                 "Reset did not restore wing lift");
         camera.resetChase(aircraft.state().aim);

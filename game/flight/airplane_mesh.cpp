@@ -162,19 +162,6 @@ static Geometry makeRudder()
     return geometry;
 }
 
-AirplaneMesh::AirplaneMesh()
-    : airframe_(upload(makeAirframe())),
-      wings_{upload(makeWing(0)), upload(makeWing(1))},
-      surfaces_{upload(makeHorizontalSurface(-4.32f, -2.025f, -4.29f, -2.025f, 0.37f, 0.19f)),
-                upload(makeHorizontalSurface(2.025f, 4.32f, 2.025f, 4.29f, 0.37f, 0.19f)),
-                upload(makeHorizontalSurface(-1.44f, 1.44f, -1.31f, 1.31f, 0.49f, 0.115f)), upload(makeRudder())}
-{
-}
-
-std::shared_ptr<const Mesh> AirplaneMesh::airframe() const { return airframe_; }
-std::shared_ptr<const Mesh> AirplaneMesh::wing(std::size_t index) const { return wings_.at(index); }
-std::shared_ptr<const Mesh> AirplaneMesh::surface(std::size_t index) const { return surfaces_.at(index); }
-
 // A two-blade propeller with its spinner, in front of the mount face (along -Z).
 std::shared_ptr<const Mesh> AirplaneMesh::propeller()
 {

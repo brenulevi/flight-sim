@@ -49,7 +49,6 @@ public:
     explicit AircraftStructure(const AircraftBlueprint* blueprint = nullptr);
     void reset();
     const AircraftLayout& layout() const { return layout_; }
-    bool stockAppearance() const { return stock_; }
     std::size_t partCount() const { return parts_.size(); }
     std::span<const glm::vec3> pivots() const { return pivots_; }
     glm::vec3 hingeAxis(std::size_t part) const { return restRotation(part) * axes_.at(part); }
@@ -139,5 +138,4 @@ private:
     std::size_t originalAirframe_ = 0;
     std::size_t damageMaskSize_ = 0;
     bool camberedWings_ = false;
-    bool stock_ = false;
 };

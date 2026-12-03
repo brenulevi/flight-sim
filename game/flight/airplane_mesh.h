@@ -13,17 +13,13 @@
 class AirplaneMesh
 {
 public:
-    AirplaneMesh();
-    std::shared_ptr<const Mesh> airframe() const;
-    std::shared_ptr<const Mesh> wing(std::size_t index) const;
-    std::shared_ptr<const Mesh> surface(std::size_t index) const;
     static constexpr std::array wingCenters{glm::vec3{-2.5f, -0.125f, -0.26f},
                                             glm::vec3{2.5f, -0.125f, -0.26f}};
     static constexpr float wingHinge = 0.21f;
     static constexpr float tailHinge = 3.20f;
     static constexpr float finHinge = 3.43f;
     static constexpr float voxelSize = 0.1f;
-    // Colors of the stock meshes, used to voxelize them.
+    // Palette used to voxelize the stock aircraft geometry.
     static constexpr std::array palette{glm::vec3{0}, glm::vec3{0.94f,0.88f,0.71f},
         glm::vec3{0.92f,0.20f,0.12f}, glm::vec3{0.14f,0.21f,0.24f}, glm::vec3{0.21f,0.48f,0.61f}};
     // Workshop paint; the first entries match the stock palette.
@@ -45,9 +41,4 @@ public:
     static std::shared_ptr<const Mesh> landingGear(float strut);
     static std::shared_ptr<const Mesh> propeller();
     static Transform propellerTransform(glm::vec3 mount, const PropellerMount& propeller);
-
-private:
-    std::shared_ptr<const Mesh> airframe_;
-    std::array<std::shared_ptr<const Mesh>, 2> wings_;
-    std::array<std::shared_ptr<const Mesh>, 4> surfaces_;
 };

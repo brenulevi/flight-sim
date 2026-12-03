@@ -93,7 +93,7 @@ Every physics step evaluates each strip in its own local airflow, including the 
 
 The flight-path controller offsets the player's nose target by the current angle of attack and sideslip. The cursor also commands rudder according to how far the target is to either side of the nose in aircraft axes. The autopilot aims along its desired flight path and manages stall recovery. The flight assist asks every design for the stock airplane's handling, scaled by the design's own inertia, and inverts the airframe's moments to choose pitch, roll and yaw commands. A surface that saturates is held at its limit while the other axes are solved again. A well-balanced design therefore flies like the stock airplane. Small surfaces, an aft center of gravity, a heavy wing loading or a weak engine show up as sluggish control, saturation, high stall speed or a lack of climb.
 
-The stock airplane is an ordinary design: four control groups, a Radial 9 engine in the nose with its propeller, a fuel tank ahead of the cockpit, the pilot, an ammunition box behind the pilot, and three wheels. It keeps its smooth meshes until it is first damaged.
+The stock airplane is an ordinary design: four control groups, a Radial 9 engine in the nose with its propeller, a fuel tank ahead of the cockpit, the pilot, an ammunition box behind the pilot, and three wheels. Its airframe and control surfaces render as voxels from the start.
 
 ## Airfield
 

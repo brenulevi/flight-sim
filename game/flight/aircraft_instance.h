@@ -95,8 +95,6 @@ public:
     Aircraft& state() { return entities_.get<Aircraft>(entity_); }
     const Aircraft& state() const { return entities_.get<Aircraft>(entity_); }
     const Transform& transform() const { return entities_.get<Transform>(entity_); }
-    // The smooth stock wing meshes, shown until the airframe is first damaged.
-    std::span<const entt::entity> wings() const { return stockWings_; }
     std::span<const entt::entity> surfaces() const { return surfaces_; }
 
 private:
@@ -125,7 +123,6 @@ private:
     entt::entity entity_ = entt::null;
     entt::entity emitter_ = entt::null;
     entt::entity engineEmitter_ = entt::null;
-    std::vector<entt::entity> stockWings_;
     std::vector<entt::entity> surfaces_;
     std::vector<entt::entity> propellerModels_;
     std::vector<entt::entity> wheels_;
@@ -134,7 +131,6 @@ private:
     AircraftCrush crush_;
     std::vector<std::shared_ptr<const Mesh>> originalMeshes_;
     std::vector<std::size_t> meshedCounts_;
-    bool voxelAirframe_ = false; // Part 0 shows its voxels instead of the smooth stock meshes.
     struct Debris { entt::entity entity; float remaining; };
     std::vector<Debris> debris_;
     std::optional<AircraftDebris> voxelDebris_;
