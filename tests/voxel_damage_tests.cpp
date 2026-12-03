@@ -305,7 +305,7 @@ namespace
                 "Higher contact energy did not remove more voxels from both aircraft");
         require(first.state().currentMass < loadedMass && second.state().currentMass < loadedMass,
                 "Collision damage did not update both aircraft masses");
-        require(first.state().leakingEngines == 0 && second.state().leakingEngines == 0,
+        require(first.state().leakingTanks == 0 && second.state().leakingTanks == 0,
                 "An aircraft collision started a projectile fuel leak");
 
         world.resetPeerAircraft(1);

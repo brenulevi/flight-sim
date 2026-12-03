@@ -109,6 +109,9 @@ void World::emitImpactSound(WorldImpactKind kind, const StaticImpact& impact) co
     case WorldImpactKind::crash:
         soundSink_({WorldSound::crash, impact.point, entt::null, std::clamp(impact.closingSpeed / 55.0f, 0.30f, 1.0f)});
         break;
+    case WorldImpactKind::explosion:
+        soundSink_({WorldSound::explosion, impact.point, entt::null, std::clamp(impact.closingSpeed / 1.2f, 0.40f, 1.0f)});
+        break;
     }
 }
 
@@ -124,6 +127,8 @@ void World::emitReplicaImpact(const WorldImpactEffect& effect)
 {
     FrameTrace::impact();
     emitImpactSound(effect.kind, effect.impact);
+    // A replica draws an explosion's fireball from its aircraft's detonation bits.
+    if (effect.kind == WorldImpactKind::explosion) return;
     if (effect.kind == WorldImpactKind::crash) particles_.emit(effect.impact);
     else if (projectileImpacts_)
         emitProjectileImpact(*projectileImpacts_, effect.impact.point, effect.impact.normal, effect.kind == WorldImpactKind::metal);
@@ -171,6 +176,8 @@ void World::update(float deltaSeconds)
         {
             vehicle.previous = bodyState(*vehicle.instance);
             vehicle.instance->updateDebris(seconds);
+            // An unlimited reserve leaves only the gun's feed to blow up.
+            if (vehicle.weapon) vehicle.instance->setStoredRounds(vehicle.weapon->roundsAboard().value_or(vehicle.weapon->ammunition()));
         }
         updateControls();
         if (chunks_) particles_.step(seconds, terrain_);
@@ -250,6 +257,12 @@ void World::update(float deltaSeconds)
             weapon.step(PhysicsWorld::fixedStep, vehicle.previous, entity, vehicle.instance->canFire(), trace, impact);
             if (weapon.ammunition() < ammunition)
                 emitGunSound(Ballistics::muzzlePosition(vehicle.previous, weapon.definition()), entity);
+        }
+        // Rounds lost when an ammunition box blew up, from fire or from this step's hits.
+        for (auto& [entity, vehicle] : vehicles_)
+        {
+            if (const int lost = vehicle.instance->takeLostRounds(); lost > 0 && vehicle.weapon) vehicle.weapon->discardRounds(lost);
+            for (const auto& explosion : vehicle.instance->takeExplosions()) recordImpactEffect(WorldImpactKind::explosion, explosion);
         }
     });
 

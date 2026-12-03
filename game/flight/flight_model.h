@@ -35,13 +35,16 @@ struct ControlChannel
     float maxDeflection = 0.45f;
 };
 
+// Propulsive power of the stock engine (W); a propeller's rating is relative to it.
+inline constexpr float stockEnginePower = 225000.0f;
+
+// One propeller. Its rating is its share of the engines' power relative to the stock engine.
 struct EngineUnit
 {
     glm::vec3 mount{0};
     glm::vec3 direction{0, 0, -1};
-    EngineKind kind = EngineKind::propeller;
-    float rating = 1;  // Share of the stock engine's power or thrust.
-    float health = 1;
+    float rating = 1;
+    float health = 1;  // Zero once the propeller is torn off.
 };
 
 // Everything the flight model needs to know about an airframe, derived from its voxels.
@@ -97,7 +100,7 @@ struct ControlSurfaces
 
 struct Aircraft
 {
-    static constexpr float mass = 1050.0f;
+    static constexpr float mass = 1116.0f; // The stock airplane, pilot included.
     static constexpr double fuelKgPerLiter = 0.8;
     float currentMass = mass; // Includes the remaining fuel.
     AircraftIntegrity integrity;
@@ -120,7 +123,9 @@ struct Aircraft
     float throttle = 0.65f;
     float enginePower = 0.65f;
     std::optional<double> fuelLiters;
-    std::uint8_t leakingEngines = 0; // A bit for each engine mount with a punctured fuel line.
+    std::uint8_t leakingTanks = 0; // A bit for each punctured fuel tank.
+    std::uint8_t burningTanks = 0; // A bit for each fuel tank on fire.
+    std::uint8_t detonatedBoxes = 0; // A bit for each ammunition box that blew up.
     bool keyboardSteering = false;
     bool autopilotSteering = false;
     bool pitchAimLocked = false;

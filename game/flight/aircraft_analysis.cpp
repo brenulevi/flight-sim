@@ -536,7 +536,11 @@ AircraftReport analyzeAircraft(const AircraftBlueprint& blueprint, const Aircraf
     report.centerOfMass = model.centerOfMass;
     report.inertia = model.inertia;
     report.controls.assign(structure.controls().begin(), structure.controls().end());
-    report.engines.assign(structure.engines().begin(), structure.engines().end());
+    report.propellers.assign(structure.propellers().begin(), structure.propellers().end());
+    report.enginePower = structure.enginePower();
+    const auto capacity = blueprint.loadoutCapacity();
+    report.fuelCapacity = capacity.fuelLiters;
+    report.ammoCapacity = capacity.maxRounds(AircraftAmmo::standard);
     auto separated = structure;
     for (const auto& fragment : separated.separate())
     {
@@ -628,11 +632,14 @@ AircraftReport analyzeAircraft(const AircraftBlueprint& blueprint, const Aircraf
 
     const auto& layout = blueprint.layout();
     if (model.referenceArea <= 0) warn("NO WINGS - PAINT WING OR STABILIZER BLOCKS");
-    if (!layout.seat) warn("NO PILOT SEAT");
-    if (layout.engines.empty()) warn("NO ENGINE - GLIDER");
-    for (std::size_t i = 0; i < report.engines.size(); ++i)
-        if (report.engines[i].coreBlocks < 40) warn("ENGINE %zu LOW POWER - ADD ENGINE BLOCKS NEAR MOUNT", i + 1);
-    if (!layout.engines.empty() && report.thrustToWeight < 0.2f) warn("LOW THRUST TO WEIGHT %.2f", report.thrustToWeight);
+    if (!layout.pilot()) warn("NO PILOT - ADD ONE FROM PARTS");
+    const bool engines = layout.moduleCount(ModuleKind::engine) > 0;
+    if (!engines && layout.propellers.empty()) warn("NO ENGINE - GLIDER");
+    else if (!engines) warn("PROPELLERS WITHOUT AN ENGINE");
+    else if (layout.propellers.empty()) warn("ENGINE WITHOUT A PROPELLER");
+    if (engines && !layout.propellers.empty() && report.thrustToWeight < 0.2f)
+        warn("LOW THRUST TO WEIGHT %.2f", report.thrustToWeight);
+    if (engines && !report.fuelCapacity) warn("NO FUEL TANK");
     if (report.looseVoxels) warn("%zu VOXELS NOT CONNECTED", report.looseVoxels);
     if (report.neutralPoint && report.staticMargin < 0.0f) warn("UNSTABLE - CG BEHIND NEUTRAL POINT");
     else if (report.neutralPoint && report.staticMargin > 0.7f) warn("NOSE HEAVY - STATIC MARGIN %.0f%%", report.staticMargin * 100);

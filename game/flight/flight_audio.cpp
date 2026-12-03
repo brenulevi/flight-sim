@@ -33,6 +33,7 @@ FlightAudio::FlightAudio()
     dirt_ = load("dirt_hit.wav");
     metal_ = load("metal_hit.wav");
     crash_ = load("crash.wav");
+    explosion_ = load("explosion.wav");
 }
 
 void FlightAudio::enqueue(const WorldSoundEvent& event)
@@ -118,7 +119,8 @@ void FlightAudio::playEvents(glm::vec3 listener, entt::entity localPilot, bool c
     for (const auto& event : events_)
     {
         const bool localGun = event.kind == WorldSound::gun && event.source == localPilot && chase;
-        if (!localGun && glm::distance(listener, event.position) >= audibleRange) continue;
+        const float range = event.kind == WorldSound::explosion ? 2.0f * audibleRange : audibleRange;
+        if (!localGun && glm::distance(listener, event.position) >= range) continue;
         AudioSource source{.position = audioVector(event.position), .spatial = !localGun};
         switch (event.kind)
         {
@@ -145,6 +147,12 @@ void FlightAudio::playEvents(glm::vec3 listener, entt::entity localPilot, bool c
             source.gain = 0.9f * event.strength;
             source.referenceDistance = 54;
             mixer_.play(crash_, source);
+            break;
+        case WorldSound::explosion:
+            // Loud and heard from far off, so it carries over the engine and wind.
+            source.gain = event.strength;
+            source.referenceDistance = 90;
+            mixer_.play(explosion_, source);
             break;
         }
     }

@@ -16,6 +16,13 @@ else()
     set(MINE_FLIGHT_DEBUG_OPTIMIZATION "$<$<CONFIG:Debug>:-O2>")
 endif()
 
+set(MINE_FLIGHT_PLATFORM "auto" CACHE STRING
+    "Linux display backend: auto (Wayland when a compositor is reachable, else X11), wayland or x11")
+set_property(CACHE MINE_FLIGHT_PLATFORM PROPERTY STRINGS auto wayland x11)
+if(NOT MINE_FLIGHT_PLATFORM MATCHES "^(auto|wayland|x11)$")
+    message(FATAL_ERROR "MINE_FLIGHT_PLATFORM must be auto, wayland or x11, not '${MINE_FLIGHT_PLATFORM}'")
+endif()
+
 option(MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG "Optimize crash and particle hot paths in Debug builds" ON)
 
 function(mine_flight_optimize_debug_sources)

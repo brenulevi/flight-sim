@@ -20,7 +20,8 @@
 
 enum class WorldMode { offline, host, client, dedicated };
 
-enum class WorldImpactKind : std::uint8_t { dirt, metal, crash };
+// An explosion's closing speed holds its blast radius in meters.
+enum class WorldImpactKind : std::uint8_t { dirt, metal, crash, explosion };
 
 struct WorldImpactEffect
 {

@@ -16,9 +16,7 @@ namespace
     constexpr glm::vec3 localForward{0, 0, -1};
     constexpr float gravity = 9.81f;
     constexpr float seaLevelDensity = 1.225f;
-    constexpr float maxPropulsivePower = 225000.0f;
     constexpr float maxStaticThrust = 3500.0f;
-    constexpr float maxJetThrust = 4200.0f;
     constexpr float stripProfileDrag = 0.010f;
     // The flight assist asks every design for the angular accelerations the original
     // airplane had (these reference dimensions), scaled by the design's own inertia.
@@ -117,9 +115,7 @@ void controlDeflections(const AeroModel& model, glm::vec3 commands, std::span<fl
 
 float engineThrust(const EngineUnit& engine, float airspeed, float densityRatio)
 {
-    const float thrust = engine.kind == EngineKind::jet
-        ? maxJetThrust * engine.rating
-        : std::min(maxStaticThrust * engine.rating, maxPropulsivePower * engine.rating / std::max(airspeed, 1.0f));
+    const float thrust = std::min(maxStaticThrust * engine.rating, stockEnginePower * engine.rating / std::max(airspeed, 1.0f));
     return thrust * densityRatio;
 }
 
@@ -133,14 +129,14 @@ double Aircraft::fuelBurnLitersPerSecond() const
     if (fuelLiters.value_or(0.0) <= 0.0) return 0.0;
     double litersPerHour = 0.0;
     for (const auto& engine : aero.engines)
-        litersPerHour += (engine.kind == EngineKind::jet ? 140.0 : 60.0) * engine.rating * engine.health;
+        litersPerHour += 60.0 * engine.rating * engine.health;
     return litersPerHour * std::clamp(enginePower, 0.0f, 1.0f) / 3600.0;
 }
 
 double Aircraft::fuelLeakLitersPerSecond() const
 {
-    constexpr double litersPerSecondPerEngine = 0.6;
-    return !obliterated && fuelLiters.value_or(0.0) > 0.0 ? litersPerSecondPerEngine * std::popcount(leakingEngines) : 0.0;
+    constexpr double litersPerSecondPerTank = 0.6;
+    return !obliterated && fuelLiters.value_or(0.0) > 0.0 ? litersPerSecondPerTank * std::popcount(leakingTanks) : 0.0;
 }
 
 std::optional<double> Aircraft::fuelEnduranceSeconds() const

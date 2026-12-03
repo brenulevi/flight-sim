@@ -248,7 +248,7 @@ int main(int argc, char** argv)
 {
     try
     {
-        require(glfwInit(),"Terrain streamer tests require a display");
+        require(Window::initializePlatform(),"Terrain streamer tests require a display");
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         Window window(960,540,"Terrain LOD tests");
         exercise(argc > 1 ? argv[1] : nullptr);

@@ -3,7 +3,7 @@
 #include <glm/vec3.hpp>
 #include <entt/entity/entity.hpp>
 
-enum class WorldSound { gun, dirt, metal, crash };
+enum class WorldSound { gun, dirt, metal, crash, explosion };
 
 struct WorldSoundEvent
 {

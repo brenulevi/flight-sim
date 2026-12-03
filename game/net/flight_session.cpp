@@ -153,7 +153,9 @@ namespace
         float airframeIntegrity = 0;
         float fuelLiters = 0;
         float currentMass = 0;
-        std::uint8_t leakingEngines = 0;
+        std::uint8_t leakingTanks = 0;
+        std::uint8_t burningTanks = 0;
+        std::uint8_t detonatedBoxes = 0;
         bool stalled = false;
         bool crashed = false;
         bool obliterated = false;
@@ -193,7 +195,9 @@ namespace
         packet.fraction(state.integrity.airframe);
         packet.real(static_cast<float>(state.fuelLiters.value_or(0.0)));
         packet.real(state.currentMass);
-        packet.byte(state.leakingEngines);
+        packet.byte(state.leakingTanks);
+        packet.byte(state.burningTanks);
+        packet.byte(state.detonatedBoxes);
         packet.byte((state.telemetry.stalled ? 1 : 0) | (state.crashed ? 2 : 0) | (state.obliterated ? 4 : 0) |
                     (state.grounded ? 8 : 0) | (state.failedGear << 4));
     }
@@ -228,8 +232,11 @@ namespace
         pilot.airframeIntegrity = packet.fraction();
         pilot.fuelLiters = packet.real();
         pilot.currentMass = packet.real();
-        pilot.leakingEngines = packet.byte();
-        if (pilot.fuelLiters < 0 || pilot.currentMass < 0 || pilot.leakingEngines >= (1u << AircraftLayout::maxEngines))
+        pilot.leakingTanks = packet.byte();
+        pilot.burningTanks = packet.byte();
+        pilot.detonatedBoxes = packet.byte();
+        if (pilot.fuelLiters < 0 || pilot.currentMass < 0 || pilot.leakingTanks >= (1u << AircraftLayout::maxTanks) ||
+            pilot.burningTanks >= (1u << AircraftLayout::maxTanks))
             packet.valid = false;
         const auto flags = packet.byte();
         pilot.stalled = (flags & 1) != 0;
@@ -309,7 +316,9 @@ namespace
             state.enginePower = snapshot.enginePower;
             state.fuelLiters = snapshot.fuelLiters;
             state.currentMass = snapshot.currentMass;
-            state.leakingEngines = snapshot.leakingEngines;
+            state.leakingTanks = snapshot.leakingTanks;
+            state.burningTanks = snapshot.burningTanks;
+            state.detonatedBoxes = snapshot.detonatedBoxes;
             state.crashed = snapshot.crashed;
             state.obliterated = snapshot.obliterated;
             state.grounded = snapshot.grounded;
@@ -891,7 +900,7 @@ struct FlightClient::Impl
             effect.kind = static_cast<WorldImpactKind>(packet.byte());
             effect.impact = {packet.vector(), packet.vector(), packet.real(), packet.vector()};
             const auto normalLength = glm::length(effect.impact.normal);
-            if (effect.kind > WorldImpactKind::crash || normalLength < 0.99f || normalLength > 1.01f ||
+            if (effect.kind > WorldImpactKind::explosion || normalLength < 0.99f || normalLength > 1.01f ||
                 effect.impact.closingSpeed < 0.0f) return;
         }
         if (!packet.finished()) return;

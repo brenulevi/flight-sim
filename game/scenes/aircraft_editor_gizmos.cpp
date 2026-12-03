@@ -7,6 +7,7 @@
 
 #include "flight/aircraft_structure.h"
 #include "flight/airplane_mesh.h"
+#include "flight/landing_gear.h"
 #include "ui/ui_canvas.h"
 
 namespace
@@ -24,20 +25,22 @@ namespace
     }
 }
 
+// Traces the voxels as shown: the section cut hides cells, and surfaces sit at their neutral angle.
 std::optional<VoxelHit> AircraftEditorScene::traceVoxels(glm::vec3 start, glm::vec3 end) const
 {
     const auto& controls = blueprint_->layout().controls;
-    if (!structure_ || structure_->partCount() != partGrids_.size() || partGrids_.size() != blueprint_->partCount() ||
-        std::ranges::none_of(controls, [](const auto& control) { return control.rotation != neutralPartRotation; }))
-        return blueprint_->trace(start, end);
+    const bool rotated = std::ranges::any_of(controls, [](const auto& control) { return control.rotation != neutralPartRotation; });
+    if (partGrids_.size() != blueprint_->partCount() ||
+        (rotated && (!structure_ || structure_->partCount() != partGrids_.size())))
+        return cutAxis_ ? std::nullopt : blueprint_->trace(start, end);
 
     std::optional<VoxelHit> nearest;
     for (std::size_t part = 0; part < partGrids_.size(); ++part)
     {
         if (!partMeshes_[part]) continue;
         const auto& grid = partGrids_[part];
-        const auto pivot = structure_->pivots()[part];
-        const auto inverse = part == 0 ? neutralPartRotation : glm::conjugate(controls[part - 1].rotation);
+        const auto pivot = rotated ? structure_->pivots()[part] : glm::vec3{0};
+        const auto inverse = part == 0 || !rotated ? neutralPartRotation : glm::conjugate(controls[part - 1].rotation);
         auto hit = grid.trace(pivot + inverse * (start - pivot), pivot + inverse * (end - pivot));
         if (!hit || (nearest && nearest->fraction <= hit->fraction)) continue;
         hit->cell = blueprint_->cellAt(grid.center(hit->cell));
@@ -48,20 +51,20 @@ std::optional<VoxelHit> AircraftEditorScene::traceVoxels(glm::vec3 start, glm::v
 
 std::optional<AircraftEditorScene::RotationTarget> AircraftEditorScene::rotationTarget() const
 {
-    if (tool_ != Tool::rotate || testing_) return std::nullopt;
+    if (tool_ != Tool::pointer || testing_) return std::nullopt;
     const auto& components = blueprint_->layout();
-    if (panel_ != Panel::controls && selectedEngine_ && *selectedEngine_ < components.engines.size())
+    if (mode_ == Mode::parts && selectedPropeller_ && *selectedPropeller_ < components.propellers.size())
     {
-        const auto& engine = components.engines[*selectedEngine_];
-        const auto pose = AirplaneMesh::engineTransform(blueprint_->mountPosition(engine.cell), engine);
-        return RotationTarget{{PartKind::engine, *selectedEngine_}, pose.position, engine.rotation};
+        const auto& propeller = components.propellers[*selectedPropeller_];
+        const auto pose = AirplaneMesh::propellerTransform(blueprint_->mountPosition(propeller.cell), propeller);
+        return RotationTarget{{PartKind::propeller, *selectedPropeller_}, pose.position, propeller.rotation};
     }
-    if (panel_ != Panel::controls && selectedWheel_ && *selectedWheel_ < components.wheels.size())
+    if (mode_ == Mode::parts && selectedWheel_ && *selectedWheel_ < components.wheels.size())
     {
         const auto& wheel = components.wheels[*selectedWheel_];
         return RotationTarget{{PartKind::wheel, *selectedWheel_}, blueprint_->mountPosition(wheel.cell), wheel.rotation};
     }
-    if (selectedControl_ && *selectedControl_ < components.controls.size() && structure_)
+    if (mode_ == Mode::controls && selectedControl_ && *selectedControl_ < components.controls.size() && structure_)
     {
         const auto part = *selectedControl_ + 1;
         if (part < structure_->partCount() && part < partMeshes_.size() && partMeshes_[part])
@@ -157,59 +160,80 @@ void AircraftEditorScene::selectPart(glm::vec2 windowSize, glm::vec2 cursor)
     const auto end = rayEnd(windowSize, cursor);
     const auto hit = traceVoxels(start, end);
     float fraction = hit ? hit->fraction : 1.0f;
-    std::optional<PartSelection> selected;
     const auto& components = blueprint_->layout();
-    if (hit)
-        if (const auto group = blueprint_->group(hit->cell)) selected = PartSelection{PartKind::control, group - 1u};
-    for (std::size_t i = 0; i < components.engines.size(); ++i)
+    if (mode_ == Mode::controls)
     {
-        const auto& engine = components.engines[i];
-        const auto pose = AirplaneMesh::engineTransform(blueprint_->mountPosition(engine.cell), engine);
-        const auto inverse = glm::conjugate(pose.rotation);
-        const auto contact = AirplaneMesh::engineHousingVoxels(engine.kind).trace(inverse * (start - pose.position), inverse * (end - pose.position));
-        if (contact && contact->fraction < fraction)
-        {
-            fraction = contact->fraction;
-            selected = PartSelection{PartKind::engine, i};
-        }
-        else if (!selected && hit && hit->cell == engine.cell) selected = PartSelection{PartKind::engine, i};
+        selectedControl_.reset();
+        if (hit)
+            if (const auto group = blueprint_->group(hit->cell)) selectedControl_ = group - 1u;
+        return;
     }
+
+    enum class Picked { none, module, propeller, wheel };
+    Picked picked = Picked::none;
+    std::size_t index = 0;
+    if (hit)
+        if (const auto module = blueprint_->moduleAt(hit->cell))
+        {
+            picked = Picked::module;
+            index = *module;
+        }
     const auto ray = end - start;
     const float length = glm::length(ray);
     const auto direction = ray / length;
-    for (std::size_t i = 0; i < components.wheels.size(); ++i)
-        if (const auto hub = blueprint_->wheelHub(i))
+    // Propellers and wheels are picked by a sphere around the hub.
+    const auto sphere = [&](glm::vec3 center, float radius) -> std::optional<float> {
+        const auto offset = center - start;
+        const float along = glm::dot(direction, offset);
+        const auto side = offset - direction * along;
+        const float approach = radius * radius - glm::dot(side, side);
+        if (approach < 0) return std::nullopt;
+        const float contact = (along - std::sqrt(approach)) / length;
+        return contact >= 0 ? std::optional{contact} : std::nullopt;
+    };
+    for (std::size_t i = 0; i < components.propellers.size(); ++i)
+    {
+        const auto& propeller = components.propellers[i];
+        if (hidden(propeller.cell)) continue;
+        const auto pose = AirplaneMesh::propellerTransform(blueprint_->mountPosition(propeller.cell), propeller);
+        const auto contact = sphere(pose.position + pose.rotation * glm::vec3{0, 0, -0.15f}, 0.3f);
+        if ((contact && *contact < fraction) || (picked == Picked::none && hit && hit->cell == propeller.cell))
         {
-            const auto offset = *hub - start;
-            const float along = glm::dot(direction, offset);
-            const auto side = offset - direction * along;
-            const float approach = LandingGear::tireRadius * LandingGear::tireRadius - glm::dot(side, side);
-            if (approach >= 0)
+            if (contact) fraction = std::min(fraction, *contact);
+            picked = Picked::propeller;
+            index = i;
+        }
+    }
+    for (std::size_t i = 0; i < components.wheels.size(); ++i)
+        if (const auto hub = blueprint_->wheelHub(i); hub && !hidden(components.wheels[i].cell))
+        {
+            const auto contact = sphere(*hub, LandingGear::tireRadius);
+            if ((contact && *contact < fraction) || (picked == Picked::none && hit && hit->cell == components.wheels[i].cell))
             {
-                const float contact = (along - std::sqrt(approach)) / length;
-                if (contact >= 0 && contact < fraction)
-                {
-                    fraction = contact;
-                    selected = PartSelection{PartKind::wheel, i};
-                }
+                if (contact) fraction = std::min(fraction, *contact);
+                picked = Picked::wheel;
+                index = i;
             }
-            if (!selected && hit && hit->cell == components.wheels[i].cell) selected = PartSelection{PartKind::wheel, i};
         }
 
-    selectedControl_.reset();
-    selectedEngine_.reset();
+    selectedModule_.reset();
+    selectedPropeller_.reset();
     selectedWheel_.reset();
-    if (!selected) return;
-    if (selected->kind == PartKind::control)
+    switch (picked)
     {
-        selectedControl_ = selected->index;
-        panel_ = Panel::controls;
-    }
-    else
-    {
-        if (selected->kind == PartKind::engine) selectedEngine_ = selected->index;
-        else selectedWheel_ = selected->index;
-        panel_ = Panel::mounts;
+    case Picked::module:
+        selectedModule_ = index;
+        message_ = std::string(components.modules[index].info().name) + " SELECTED   R TURNS   G MOVES   DELETE REMOVES";
+        break;
+    case Picked::propeller:
+        selectedPropeller_ = index;
+        message_ = "PROPELLER SELECTED   DRAG A RING TO TILT   R REVERSES   DELETE REMOVES";
+        break;
+    case Picked::wheel:
+        selectedWheel_ = index;
+        message_ = "WHEEL SELECTED   DRAG A RING TO TILT   S STEERING   [ ] STRUT   DELETE REMOVES";
+        break;
+    case Picked::none: break;
     }
 }
 
@@ -244,7 +268,7 @@ void AircraftEditorScene::updateRotation(bool released, bool cancel, bool snap)
     switch (part.kind)
     {
     case PartKind::control: blueprint_->control(part.index).rotation = rotation; break;
-    case PartKind::engine: blueprint_->engine(part.index).rotation = rotation; break;
+    case PartKind::propeller: blueprint_->propeller(part.index).rotation = rotation; break;
     case PartKind::wheel: blueprint_->wheel(part.index).rotation = rotation; break;
     }
     edited();

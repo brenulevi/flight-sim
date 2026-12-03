@@ -35,6 +35,7 @@ private:
     AudioMixer::Clip dirt_ = AudioMixer::Clip::invalid;
     AudioMixer::Clip metal_ = AudioMixer::Clip::invalid;
     AudioMixer::Clip crash_ = AudioMixer::Clip::invalid;
+    AudioMixer::Clip explosion_ = AudioMixer::Clip::invalid;
     AudioMixer::Loop windLoop_ = AudioMixer::Loop::invalid;
     std::map<entt::entity, AudioMixer::Loop> engineLoops_;
     std::vector<WorldSoundEvent> events_;

@@ -175,56 +175,26 @@ std::shared_ptr<const Mesh> AirplaneMesh::airframe() const { return airframe_; }
 std::shared_ptr<const Mesh> AirplaneMesh::wing(std::size_t index) const { return wings_.at(index); }
 std::shared_ptr<const Mesh> AirplaneMesh::surface(std::size_t index) const { return surfaces_.at(index); }
 
-static Geometry makeEngineHousing(EngineKind kind)
+// A two-blade propeller with its spinner, in front of the mount face (along -Z).
+std::shared_ptr<const Mesh> AirplaneMesh::propeller()
 {
     Geometry geometry;
-    constexpr glm::vec3 metal{0.53f, 0.58f, 0.61f};
-    if (kind == EngineKind::jet)
-    {
-        const std::array duct{Section{-1.0f, 0.22f, 0.22f, 0, charcoal}, Section{-0.78f, 0.33f, 0.33f, 0, metal},
-                              Section{-0.20f, 0.33f, 0.33f, 0, metal}, Section{0.0f, 0.23f, 0.23f, 0, charcoal}};
-        fuselage(geometry, duct);
-    }
-    else
-    {
-        const std::array casing{Section{-0.62f, 0.16f, 0.16f, 0, charcoal}, Section{-0.54f, 0.33f, 0.30f, 0, ivory},
-                                Section{-0.43f, 0.37f, 0.33f, 0, ivory}, Section{-0.38f, 0.36f, 0.32f, 0, red},
-                                Section{-0.11f, 0.31f, 0.29f, 0, metal}, Section{0, 0.24f, 0.23f, 0, charcoal}};
-        fuselage(geometry, casing);
-    }
-    return geometry;
-}
-
-std::shared_ptr<const Mesh> AirplaneMesh::engine(EngineKind kind)
-{
-    auto geometry = makeEngineHousing(kind);
-    if (kind == EngineKind::propeller)
-    {
-        const std::array spinner{Section{-0.90f, 0.025f, 0.025f, 0, ivory},
-                                 Section{-0.75f, 0.155f, 0.155f, 0, red},
-                                 Section{-0.61f, 0.125f, 0.125f, 0, charcoal}};
-        fuselage(geometry, spinner);
-        constexpr std::array blade{glm::vec3{0.08f, -0.075f, -0.74f}, glm::vec3{0.83f, -0.02f, -0.74f},
-                                   glm::vec3{0.90f, 0.075f, -0.74f}, glm::vec3{0.08f, 0.095f, -0.74f}};
-        geometry.panel(blade, {0, 0, 0.035f}, charcoal);
-        auto opposite = blade;
-        for (auto& point : opposite) point *= glm::vec3{-1, -1, 1};
-        geometry.panel(opposite, {0, 0, 0.035f}, charcoal);
-    }
+    const std::array spinner{Section{-0.33f, 0.025f, 0.025f, 0, ivory}, Section{-0.18f, 0.155f, 0.155f, 0, red},
+                             Section{-0.04f, 0.125f, 0.125f, 0, charcoal}, Section{0.0f, 0.06f, 0.06f, 0, charcoal}};
+    fuselage(geometry, spinner);
+    constexpr std::array blade{glm::vec3{0.08f, -0.075f, -0.17f}, glm::vec3{0.83f, -0.02f, -0.17f},
+                               glm::vec3{0.90f, 0.075f, -0.17f}, glm::vec3{0.08f, 0.095f, -0.17f}};
+    geometry.panel(blade, {0, 0, 0.035f}, charcoal);
+    auto opposite = blade;
+    for (auto& point : opposite) point *= glm::vec3{-1, -1, 1};
+    geometry.panel(opposite, {0, 0, 0.035f}, charcoal);
     return upload(geometry);
 }
 
-const VoxelGrid& AirplaneMesh::engineHousingVoxels(EngineKind kind)
+Transform AirplaneMesh::propellerTransform(glm::vec3 mount, const PropellerMount& propeller)
 {
-    static const auto propeller = VoxelGrid::voxelize(makeEngineHousing(EngineKind::propeller), 0.025f, {});
-    static const auto jet = VoxelGrid::voxelize(makeEngineHousing(EngineKind::jet), 0.025f, {});
-    return kind == EngineKind::jet ? jet : propeller;
-}
-
-Transform AirplaneMesh::engineTransform(glm::vec3 mount, const EngineMount& engine)
-{
-    const auto up = std::abs(engine.normal.y) > 0.9f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
-    return {mount + engine.normal * (voxelSize * 0.5f), engine.rotation * glm::quatLookAtRH(engine.normal, up)};
+    const auto up = std::abs(propeller.normal.y) > 0.9f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
+    return {mount + propeller.normal * (voxelSize * 0.5f), propeller.rotation * glm::quatLookAtRH(propeller.normal, up)};
 }
 
 std::shared_ptr<const Mesh> AirplaneMesh::landingGear(float strut)

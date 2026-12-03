@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <random>
@@ -24,9 +26,22 @@ class TerrainCollision;
 // step and crush voxels against the ground (see AircraftCrush). Connectivity,
 // rigid fragments, meshes, mass and the compound collider are committed once per
 // frame by commitDamage(), so a long crash costs one rebuild per frame, not per hit.
+//
+// Modules take part in damage. A hit on a fuel tank punctures it, and a projectile can set
+// it alight; a burning tank leaks and keeps eating the structure around it until it burns
+// out, runs dry or is destroyed. A hit on an ammunition box sets off the rounds inside: the
+// blast grows with them, and it can set off other boxes and ignite tanks in turn.
 class AircraftInstance final : public VehicleInstance
 {
 public:
+    static constexpr float fireChance = 0.3f;        // Per projectile hit that punctures a tank.
+    static constexpr float fireBiteInterval = 0.35f; // Seconds between fire cuts.
+    static constexpr float fireBiteRadius = 0.11f;
+    // Radius of an ammunition box blast for the rounds inside it.
+    static float blastRadius(int rounds) { return rounds > 0 ? 0.25f + 0.09f * std::cbrt(static_cast<float>(rounds)) : 0.0f; }
+    // A round hitting a box sets it off with a chance equal to how full the box is. Fire
+    // and blasts always do.
+    static float detonationChance(int rounds, float capacity) { return capacity > 0 ? std::clamp(static_cast<float>(rounds) / capacity, 0.0f, 1.0f) : 0.0f; }
     static constexpr std::size_t maxRigidDebris = 24;
     static constexpr std::size_t maxRigidFragmentsPerCommit = 8;
     // Below this the aircraft no longer exists as one body: large pieces become rigid
@@ -52,6 +67,12 @@ public:
                                            const BodyState& previous, const BodyState& current) const override;
     void projectileImpact(glm::vec3 point, glm::vec3 normal, glm::vec3 velocity, float mass, float cutRadius) override;
     bool collisionImpact(glm::vec3 localPoint, glm::vec3 normal, float closingSpeed, float energy) override;
+    void setStoredRounds(int rounds) override { roundsAboard_ = std::max(0, rounds); }
+    int takeLostRounds() override { return std::exchange(lostRounds_, 0); }
+    std::vector<StaticImpact> takeExplosions() override { return std::exchange(explosions_, {}); }
+    int roundsAboard() const { return roundsAboard_; }
+    // The rounds in one ammunition box: those aboard, shared by the intact boxes by capacity.
+    int boxRounds(std::size_t module) const;
     void stepMovement(float seconds) override;
     // Pass the terrain colliders so contact is handed to the crush model while they lag an edit.
     void beforeStep(float seconds, const TerrainCollision* collision = nullptr) override;
@@ -80,9 +101,16 @@ public:
 
 private:
     std::vector<glm::quat> rotations() const;
-    std::optional<std::pair<std::size_t, VoxelHit>> traceEngineHousing(glm::vec3 start, glm::vec3 end) const;
     std::vector<AircraftVoxel> cutVoxels(glm::vec3 localPoint, float radius, std::span<const glm::quat> parts);
     void emitFuelLeak(const BodyState& body, float seconds);
+    enum class DamageSource { projectile, fire, explosion };
+    // Leaks, fires and detonations caused by voxels removed from modules.
+    void damageModules(std::span<const AircraftVoxel> chips, DamageSource source, const BodyState& body);
+    void ignite(std::size_t tank);
+    void detonate(std::size_t module, DamageSource source, const BodyState& body);
+    void updateFire(float seconds);
+    void emitFire(const BodyState& body, float seconds);
+    void emitBlast(const BodyState& body, glm::vec3 local, float radius);
     entt::entity partEntity(std::size_t part) const { return part == 0 ? entity_ : surfaces_[part - 1]; }
     void setCrushing(bool crushing);
     void removeVoxels(std::span<const std::size_t> indices, const BodyState& body);
@@ -99,8 +127,7 @@ private:
     entt::entity engineEmitter_ = entt::null;
     std::vector<entt::entity> stockWings_;
     std::vector<entt::entity> surfaces_;
-    std::vector<Transform> enginePoses_;
-    std::vector<entt::entity> engineModels_;
+    std::vector<entt::entity> propellerModels_;
     std::vector<entt::entity> wheels_;
     std::array<float, LandingGear::maxWheels> gearCompression_{};
     AircraftStructure structure_;
@@ -115,7 +142,16 @@ private:
     std::minstd_rand particleRandom_;
     std::optional<glm::vec3> previousSmokeOrigin_;
     float smokeCredit_ = 0;
-    std::array<float, AircraftLayout::maxEngines> fuelParticleCredit_{};
+    std::array<float, AircraftLayout::maxTanks> fuelParticleCredit_{};
+    std::array<float, AircraftLayout::maxTanks> fireRemaining_{};
+    std::array<float, AircraftLayout::maxTanks> fireBite_{};
+    std::array<float, AircraftLayout::maxTanks> flameCredit_{};
+    std::uint8_t shownBlasts_ = 0; // Detonations whose fireball has been drawn.
+    std::minstd_rand damageRandom_;
+    int startingRounds_ = 0;
+    int roundsAboard_ = 0;
+    int lostRounds_ = 0;
+    std::vector<StaticImpact> explosions_;
     std::optional<StaticImpact> impact_;
     std::optional<BodyState> breakupBody_;
     std::uint32_t damageRevision_ = 0;

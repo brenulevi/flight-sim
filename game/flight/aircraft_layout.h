@@ -12,7 +12,9 @@
 
 // A voxel byte stores its block type in the high nibble and its paint color in the low
 // nibble. Zero is air; color zero is never used for a solid voxel.
-enum class BlockType : std::uint8_t { frame, wing, stabilizer, engine, ballast, canopy, count };
+// Engine, ammunition, fuel and pilot voxels belong to modules (see ModuleModel): the
+// workshop places them as whole prefabs and brushes cannot paint or erase them.
+enum class BlockType : std::uint8_t { frame, wing, stabilizer, engine, ballast, canopy, ammo, fuel, pilot, count };
 
 struct BlockInfo
 {
@@ -21,16 +23,21 @@ struct BlockInfo
     float crushForce;  // N per 10 cm column while plastically crushed.
     bool lifting;      // Contributes a lifting surface.
     bool cambered;     // Produces lift at zero angle of attack.
+    bool module;       // Only modules place this block.
 };
 
 inline constexpr std::array<BlockInfo, static_cast<std::size_t>(BlockType::count)> blockInfo{{
-    {"FRAME", 0.128f, 1800.0f, false, false},
-    {"WING", 0.07f, 900.0f, true, true},
-    {"STABILIZER", 0.07f, 900.0f, true, false},
-    {"ENGINE", 0.22f, 4000.0f, false, false},
-    {"BALLAST", 1.0f, 3000.0f, false, false},
-    {"CANOPY", 0.05f, 1000.0f, false, false},
+    {"FRAME", 0.128f, 1800.0f, false, false, false},
+    {"WING", 0.07f, 900.0f, true, true, false},
+    {"STABILIZER", 0.07f, 900.0f, true, false, false},
+    {"ENGINE", 0.32f, 4000.0f, false, false, true},
+    {"BALLAST", 1.0f, 3000.0f, false, false, false},
+    {"CANOPY", 0.05f, 1000.0f, false, false, false},
+    {"AMMO", 0.12f, 1500.0f, false, false, true},
+    {"FUEL", 0.05f, 900.0f, false, false, true},
+    {"PILOT", 0.5f, 900.0f, false, false, true},
 }};
+constexpr bool moduleBlock(BlockType type) { return blockInfo[static_cast<std::size_t>(type)].module; }
 
 inline constexpr std::uint8_t paintColorCount = 12;
 
@@ -45,6 +52,7 @@ constexpr BlockType voxelBlock(std::uint8_t voxel)
 }
 constexpr std::uint8_t voxelColor(std::uint8_t voxel) { return voxel & 0x0f; }
 constexpr const BlockInfo& voxelInfo(std::uint8_t voxel) { return blockInfo[static_cast<std::size_t>(voxelBlock(voxel))]; }
+constexpr bool moduleVoxel(std::uint8_t voxel) { return voxel != 0 && voxelInfo(voxel).module; }
 constexpr bool validVoxel(std::uint8_t voxel)
 {
     return voxel == 0 || ((voxel >> 4) < static_cast<int>(BlockType::count) &&
@@ -57,7 +65,6 @@ struct AircraftAttachment
     glm::ivec3 cell{0};
 };
 
-enum class EngineKind : std::uint8_t { propeller, jet };
 enum class ControlAxis : std::uint8_t { pitch, roll, yaw };
 enum class AircraftAmmo : std::uint8_t { standard, light, heavy, count };
 
@@ -86,14 +93,69 @@ struct ControlGroup
     bool operator==(const ControlGroup&) const = default;
 };
 
-struct EngineMount
+// The engines' combined power is shared by every propeller still attached to the airframe.
+struct PropellerMount
 {
     glm::ivec3 cell{0};
-    glm::vec3 normal{0, 0, -1};   // Face of the mount voxel the engine sits on.
+    glm::vec3 normal{0, 0, -1};   // Face of the mount voxel the propeller sits on.
     glm::vec3 direction{0, 0, -1}; // Thrust direction, aircraft-local.
-    EngineKind kind = EngineKind::propeller;
     glm::quat rotation = neutralPartRotation; // Tilt around the face mount in aircraft coordinates.
-    bool operator==(const EngineMount&) const = default;
+    bool operator==(const PropellerMount&) const = default;
+};
+
+enum class ModuleKind : std::uint8_t { engine, ammo, fuel, pilot, count };
+
+// A prefab box of module voxels. Size is in cells with the length along Z; widths and
+// lengths are even so a module can sit centered on the symmetry plane. Value is the engine
+// power (W), the ammunition capacity (standard rounds) or the fuel volume (liters).
+struct ModuleModel
+{
+    std::string_view name;
+    ModuleKind kind;
+    glm::ivec3 size;
+    float value;
+    std::uint8_t color; // Paint index of its voxels.
+};
+
+inline constexpr std::array moduleModels{
+    ModuleModel{"FLAT 4", ModuleKind::engine, {6, 4, 8}, 90000.0f, 11},
+    ModuleModel{"INLINE 6", ModuleKind::engine, {6, 6, 12}, 160000.0f, 11},
+    ModuleModel{"RADIAL 9", ModuleKind::engine, {10, 10, 6}, 225000.0f, 11},
+    ModuleModel{"V12", ModuleKind::engine, {8, 8, 16}, 400000.0f, 11},
+    ModuleModel{"AMMO S", ModuleKind::ammo, {4, 3, 4}, 300.0f, 9},
+    ModuleModel{"AMMO M", ModuleKind::ammo, {4, 4, 6}, 600.0f, 9},
+    ModuleModel{"AMMO L", ModuleKind::ammo, {6, 5, 8}, 1200.0f, 9},
+    ModuleModel{"TANK S", ModuleKind::fuel, {4, 3, 4}, 40.0f, 7},
+    ModuleModel{"TANK M", ModuleKind::fuel, {4, 4, 6}, 85.0f, 7},
+    ModuleModel{"TANK L", ModuleKind::fuel, {6, 5, 8}, 210.0f, 7},
+    ModuleModel{"PILOT", ModuleKind::pilot, {4, 8, 5}, 0.0f, 10},
+};
+
+constexpr BlockType moduleBlockType(ModuleKind kind)
+{
+    constexpr std::array types{BlockType::engine, BlockType::ammo, BlockType::fuel, BlockType::pilot};
+    return types[static_cast<std::size_t>(kind)];
+}
+
+// Orientation: which aircraft axis the model's length (Z) runs along, 0 = Z, 1 = X, 2 = Y.
+struct ModuleMount
+{
+    std::uint8_t model = 0;
+    glm::ivec3 cell{0}; // Lowest corner.
+    std::uint8_t orientation = 0;
+    const ModuleModel& info() const { return moduleModels.at(model); }
+    ModuleKind kind() const { return info().kind; }
+    glm::ivec3 size() const
+    {
+        const auto s = info().size;
+        return orientation == 1 ? glm::ivec3{s.z, s.y, s.x} : orientation == 2 ? glm::ivec3{s.x, s.z, s.y} : s;
+    }
+    bool contains(glm::ivec3 point) const
+    {
+        const auto high = cell + size();
+        return point.x >= cell.x && point.y >= cell.y && point.z >= cell.z && point.x < high.x && point.y < high.y && point.z < high.z;
+    }
+    bool operator==(const ModuleMount&) const = default;
 };
 
 struct WheelMount
@@ -110,12 +172,27 @@ struct WheelMount
 struct AircraftLayout
 {
     static constexpr std::size_t maxControls = 8;
-    static constexpr std::size_t maxEngines = 4;
+    static constexpr std::size_t maxPropellers = 8;
     static constexpr std::size_t maxWheels = 8;
-    std::optional<glm::ivec3> seat;
+    static constexpr std::size_t maxModules = 32;
+    static constexpr std::size_t maxTanks = 8; // Each tank has a leak and a fire bit.
+    static constexpr std::size_t maxAmmoBoxes = 8; // Each box has a detonation bit.
     std::vector<ControlGroup> controls;
-    std::vector<EngineMount> engines;
+    std::vector<PropellerMount> propellers;
+    std::vector<ModuleMount> modules;
     std::vector<WheelMount> wheels;
     AircraftLoadout loadout;
+    std::optional<std::size_t> pilot() const
+    {
+        for (std::size_t i = 0; i < modules.size(); ++i)
+            if (modules[i].kind() == ModuleKind::pilot) return i;
+        return std::nullopt;
+    }
+    std::size_t moduleCount(ModuleKind kind) const
+    {
+        std::size_t total = 0;
+        for (const auto& module : modules) total += module.kind() == kind;
+        return total;
+    }
     bool operator==(const AircraftLayout&) const = default;
 };

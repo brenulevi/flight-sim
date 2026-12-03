@@ -408,7 +408,7 @@ namespace
 
     void applicationLifecycle(bool fail)
     {
-        require(glfwInit(), "Could not initialize display for application lifecycle test");
+        require(Window::initializePlatform(), "Could not initialize display for application lifecycle test");
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         LifecycleState state;
         {
@@ -442,7 +442,7 @@ namespace
 
     void applicationTransitions()
     {
-        require(glfwInit(), "Could not initialize display for scene switching test");
+        require(Window::initializePlatform(), "Could not initialize display for scene switching test");
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         LifecycleState first, second;
         Application application({64, 64, "Scene switching tests"});
@@ -466,7 +466,7 @@ int main()
 {
     try
     {
-        require(glfwInit(), "GLFW initialization failed; rendering tests need a display");
+        require(Window::initializePlatform(), "GLFW initialization failed; rendering tests need a display");
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         {
             Window window(64, 64, "Environment rendering tests");

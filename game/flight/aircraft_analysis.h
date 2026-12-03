@@ -58,13 +58,12 @@ struct ControlReport
     bool attached = false;
 };
 
-struct EngineReport
+struct PropellerReport
 {
     glm::vec3 mount{0};
     glm::vec3 direction{0, 0, -1};
     float staticThrust = 0; // N at sea level.
-    float rating = 0;
-    std::size_t coreBlocks = 0;
+    float power = 0;        // W from the shared engine power.
 };
 
 // Design figures for the workshop. Moments use body axes about the center of mass.
@@ -91,7 +90,10 @@ struct AircraftReport
     std::size_t looseVoxels = 0;
     std::vector<glm::vec3> looseCenters;
     std::vector<ControlReport> controls;
-    std::vector<EngineReport> engines;
+    std::vector<PropellerReport> propellers;
+    float enginePower = 0;   // W, all engines.
+    int fuelCapacity = 0;    // Liters.
+    int ammoCapacity = 0;    // Standard rounds.
     std::vector<std::string> warnings;
     AeroModel model;
     bool flightReady = false;

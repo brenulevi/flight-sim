@@ -81,18 +81,35 @@ public:
     // Visits every surviving voxel once; no flood fill, remeshing, or collision shapes.
     std::vector<AircraftVoxel> obliterate();
     std::span<const ControlReport> controls() const { return controls_; }
-    std::span<const EngineReport> engines() const { return engineReports_; }
+    std::span<const PropellerReport> propellers() const { return propellerReports_; }
     std::optional<glm::vec3> wheelHub(std::size_t wheel) const;
-    std::size_t engineCore(std::size_t engine) const { return engines_.at(engine).core.size(); }
-    bool engineAttached(std::size_t engine) const;
-    std::optional<std::size_t> engineAt(const AircraftVoxel& voxel) const;
+    bool propellerAttached(std::size_t propeller) const;
+    // Surviving share of a module's voxels.
+    float moduleHealth(std::size_t module) const;
+    // Engine power (W) of the surviving engine voxels, shared by the attached propellers.
+    float enginePower() const;
+    // The layout module a voxel of part 0 belongs to.
+    std::optional<std::size_t> moduleAt(const AircraftVoxel& voxel) const;
+    // A module's index among the modules of its kind, in layout order: the leak and fire
+    // bit of a tank or the detonation bit of an ammunition box.
+    std::size_t kindIndex(std::size_t module) const;
+    std::optional<std::size_t> tankIndex(std::size_t module) const;
+    std::optional<std::size_t> boxIndex(std::size_t module) const;
+    // The layout module that is the nth of its kind.
+    std::optional<std::size_t> moduleOfKind(ModuleKind kind, std::size_t nth) const;
+    // Aircraft-local center of a module as designed.
+    glm::vec3 moduleCenter(std::size_t module) const;
 
 private:
-    struct EngineDesign
+    struct PropellerDesign
     {
         glm::vec3 mount;
         glm::ivec3 cell; // Part 0 cell.
-        std::vector<glm::ivec3> core;
+    };
+    struct ModuleDesign
+    {
+        glm::ivec3 low, high; // Part 0 cells, inclusive.
+        std::size_t cells;
     };
     struct WheelDesign
     {
@@ -110,10 +127,12 @@ private:
     std::vector<float> rotationSigns_;
     std::vector<ControlChannel> channels_;
     std::vector<ControlReport> controls_;
-    std::vector<EngineDesign> engines_;
-    std::vector<EngineReport> engineReports_;
+    std::vector<PropellerDesign> propellers_;
+    std::vector<PropellerReport> propellerReports_;
+    std::vector<ModuleDesign> modules_;
     std::vector<WheelDesign> wheels_;
     std::optional<glm::ivec3> seat_;
+    std::optional<std::size_t> pilot_;
     std::array<float, 2> intactWingArea_{};
     float intactReferenceArea_ = 0;
     float originalMass_ = Aircraft::mass;

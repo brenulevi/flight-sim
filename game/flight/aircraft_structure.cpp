@@ -10,7 +10,6 @@
 namespace
 {
     constexpr float cellSize = AircraftBlueprint::cellSize;
-    constexpr float engineCoreRadius = 1.5f;
     constexpr std::array<glm::ivec3, 6> neighbors{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
 
     glm::ivec3 cellIn(const VoxelGrid& grid, glm::vec3 point)
@@ -34,29 +33,6 @@ namespace
                     const glm::ivec3 cell{x, y, z};
                     if (const auto material = grid.get(cell)) visit(cell, material);
                 }
-    }
-
-    std::vector<glm::ivec3> engineCoreCells(const VoxelGrid& frame, glm::vec3 mount)
-    {
-        std::vector<glm::ivec3> core;
-        forVoxels(frame, [&](glm::ivec3 cell, std::uint8_t material) {
-            if (voxelBlock(material) == BlockType::engine && glm::distance(frame.center(cell), mount) <= engineCoreRadius)
-                core.push_back(cell);
-        });
-        return core;
-    }
-
-    // Engine power scales with the engine blocks around the mount, relative to the stock engine bay.
-    std::size_t stockEngineCore()
-    {
-        static const std::size_t core = [] {
-            const auto& stock = AircraftBlueprint::stock();
-            if (stock.layout().engines.empty()) return std::size_t{1};
-            const auto frame = stock.part(0);
-            const auto mount = stock.mountPosition(stock.layout().engines.front().cell);
-            return std::max<std::size_t>(1, engineCoreCells(frame, mount).size());
-        }();
-        return core;
     }
 
     // Lifting area per side of the main wing (cambered strips), or of every horizontal surface.
@@ -151,17 +127,22 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
         channels_[g].maxDeflection = group.maxDeflection;
     }
 
-    for (const auto& engine : layout_.engines)
+    for (const auto& propeller : layout_.propellers)
     {
-        const auto mount = design.mountPosition(engine.cell);
-        auto core = engineCoreCells(parts_[0], mount);
-        const float rating = std::clamp(static_cast<float>(core.size()) / static_cast<float>(stockEngineCore()), 0.15f, 1.6f);
-        engineReports_.push_back({mount, engine.rotation * engine.direction, 0.0f, rating, core.size()});
-        engines_.push_back({mount, frameCell(design.center(engine.cell)), std::move(core)});
+        const auto mount = design.mountPosition(propeller.cell);
+        propellerReports_.push_back({mount, propeller.rotation * propeller.direction});
+        propellers_.push_back({mount, frameCell(design.center(propeller.cell))});
+    }
+    for (const auto& module : layout_.modules)
+    {
+        const auto size = module.size();
+        modules_.push_back({frameCell(design.center(module.cell)), frameCell(design.center(module.cell + size - 1)),
+                            static_cast<std::size_t>(size.x * size.y * size.z)});
     }
     for (std::size_t i = 0; i < layout_.wheels.size(); ++i)
         if (const auto hub = design.wheelHub(i)) wheels_.push_back({*hub, frameCell(design.center(layout_.wheels[i].cell))});
-    if (layout_.seat) seat_ = frameCell(design.center(*layout_.seat));
+    if (const auto seat = design.seat()) seat_ = frameCell(design.center(*seat));
+    pilot_ = layout_.pilot();
 
     // Each control group deflects so that positive deflection adds lift along its surface normal,
     // and its assigned axes take the sign that produces a positive pitch, roll or yaw moment.
@@ -202,8 +183,11 @@ AircraftStructure::AircraftStructure(const AircraftBlueprint* blueprint)
         controls_[g].mix = channels_[g].mix;
     }
     model.controls = channels_;
-    for (std::size_t i = 0; i < engineReports_.size(); ++i)
-        engineReports_[i].staticThrust = engineThrust(model.engines[i], 0.0f, 1.0f);
+    for (std::size_t i = 0; i < propellerReports_.size(); ++i)
+    {
+        propellerReports_[i].staticThrust = engineThrust(model.engines[i], 0.0f, 1.0f);
+        propellerReports_[i].power = model.engines[i].rating * stockEnginePower;
+    }
     camberedWings_ = std::ranges::any_of(model.strips, [](const AeroStrip& strip) { return strip.side < 2 && strip.zeroLift > 0; });
     intactWingArea_ = wingAreas(model, camberedWings_);
     intactReferenceArea_ = model.referenceArea;
@@ -217,30 +201,71 @@ glm::ivec3 AircraftStructure::frameCell(glm::vec3 point) const
     return cellIn(parts_[0], point);
 }
 
-bool AircraftStructure::engineAttached(std::size_t engine) const
+bool AircraftStructure::propellerAttached(std::size_t propeller) const
 {
-    return parts_[0].get(engines_[engine].cell) != 0;
+    return parts_[0].get(propellers_[propeller].cell) != 0;
 }
 
-std::optional<std::size_t> AircraftStructure::engineAt(const AircraftVoxel& voxel) const
+float AircraftStructure::moduleHealth(std::size_t module) const
 {
-    if (voxel.part != 0) return std::nullopt;
-    const auto cell = frameCell(voxel.center);
-    for (std::size_t i = 0; i < engines_.size(); ++i)
-        if (engines_[i].cell == cell) return i;
+    const auto& design = modules_.at(module);
+    const auto type = moduleBlockType(layout_.modules[module].kind());
+    std::size_t alive = 0;
+    for (int z = design.low.z; z <= design.high.z; ++z)
+        for (int y = design.low.y; y <= design.high.y; ++y)
+            for (int x = design.low.x; x <= design.high.x; ++x)
+                if (const auto material = parts_[0].get({x, y, z}); material && voxelBlock(material) == type) ++alive;
+    return design.cells ? static_cast<float>(alive) / static_cast<float>(design.cells) : 0.0f;
+}
 
-    if (voxelBlock(voxel.material) != BlockType::engine) return std::nullopt;
-    float nearest = engineCoreRadius * engineCoreRadius;
-    std::optional<std::size_t> result;
-    for (std::size_t i = 0; i < engines_.size(); ++i)
-    {
-        const auto offset = voxel.center - engines_[i].mount;
-        const float distance = glm::dot(offset, offset);
-        if (distance > nearest) continue;
-        nearest = distance;
-        result = i;
-    }
-    return result;
+float AircraftStructure::enginePower() const
+{
+    float power = 0;
+    for (std::size_t i = 0; i < modules_.size(); ++i)
+        if (layout_.modules[i].kind() == ModuleKind::engine) power += layout_.modules[i].info().value * moduleHealth(i);
+    return power;
+}
+
+std::optional<std::size_t> AircraftStructure::moduleAt(const AircraftVoxel& voxel) const
+{
+    if (voxel.part != 0 || !moduleVoxel(voxel.material)) return std::nullopt;
+    const auto cell = frameCell(voxel.center);
+    for (std::size_t i = 0; i < modules_.size(); ++i)
+        if (glm::all(glm::greaterThanEqual(cell, modules_[i].low)) && glm::all(glm::lessThanEqual(cell, modules_[i].high)))
+            return i;
+    return std::nullopt;
+}
+
+glm::vec3 AircraftStructure::moduleCenter(std::size_t module) const
+{
+    const auto& design = modules_.at(module);
+    return 0.5f * (parts_[0].center(design.low) + parts_[0].center(design.high));
+}
+
+std::size_t AircraftStructure::kindIndex(std::size_t module) const
+{
+    std::size_t index = 0;
+    for (std::size_t i = 0; i < module; ++i) index += layout_.modules[i].kind() == layout_.modules.at(module).kind();
+    return index;
+}
+
+std::optional<std::size_t> AircraftStructure::tankIndex(std::size_t module) const
+{
+    if (module >= layout_.modules.size() || layout_.modules[module].kind() != ModuleKind::fuel) return std::nullopt;
+    return kindIndex(module);
+}
+
+std::optional<std::size_t> AircraftStructure::boxIndex(std::size_t module) const
+{
+    if (module >= layout_.modules.size() || layout_.modules[module].kind() != ModuleKind::ammo) return std::nullopt;
+    return kindIndex(module);
+}
+
+std::optional<std::size_t> AircraftStructure::moduleOfKind(ModuleKind kind, std::size_t nth) const
+{
+    for (std::size_t i = 0; i < layout_.modules.size(); ++i)
+        if (layout_.modules[i].kind() == kind && nth-- == 0) return i;
+    return std::nullopt;
 }
 
 glm::quat AircraftStructure::restRotation(std::size_t part) const
@@ -335,7 +360,18 @@ bool AircraftStructure::remove(std::size_t part, glm::ivec3 cell)
 std::optional<glm::ivec3> AircraftStructure::anchor() const
 {
     if (seat_ && parts_[0].get(*seat_)) return seat_;
-    if (seat_) return std::nullopt; // Losing the cockpit releases everything.
+    // A wounded pilot still holds the airframe together through the rest of the cockpit;
+    // once the whole cockpit is gone, everything comes apart.
+    if (pilot_)
+    {
+        const auto& design = modules_[*pilot_];
+        for (int z = design.low.z; z <= design.high.z; ++z)
+            for (int y = design.low.y; y <= design.high.y; ++y)
+                for (int x = design.low.x; x <= design.high.x; ++x)
+                    if (const auto material = parts_[0].get({x, y, z}); material && voxelBlock(material) == BlockType::pilot)
+                        return glm::ivec3{x, y, z};
+        return std::nullopt;
+    }
     return largestComponent(parts_[0]);
 }
 
@@ -411,7 +447,8 @@ float AircraftStructure::partMass(std::size_t part) const
 
 bool AircraftStructure::fatalDamage() const
 {
-    return (seat_ && !parts_[0].get(*seat_)) ||
+    // Any hit on the pilot leaves the airplane without one.
+    return (pilot_ && moduleHealth(*pilot_) < 1.0f) ||
            parts_[0].count() < originalAirframe_ * fatalAirframeFraction ||
            mass() < originalMass_ * fatalMassFraction;
 }
@@ -529,18 +566,12 @@ AeroModel AircraftStructure::aeroModel() const
     }
     model.intactReferenceArea = intactReferenceArea_ > 0 ? intactReferenceArea_ : model.referenceArea;
     model.controls = channels_;
-    for (std::size_t i = 0; i < engines_.size(); ++i)
-    {
-        const auto& engine = engines_[i];
-        float health = engineAttached(i) ? 1.0f : 0.0f;
-        if (health > 0 && !engine.core.empty())
-        {
-            const auto alive = std::ranges::count_if(engine.core, [&](glm::ivec3 cell) { return parts_[0].get(cell) != 0; });
-            health = static_cast<float>(alive) / static_cast<float>(engine.core.size());
-        }
-        const auto& mount = layout_.engines[i];
-        model.engines.push_back({engine.mount, engineReports_[i].direction, mount.kind, engineReports_[i].rating, health});
-    }
+    // Every attached propeller takes an equal share of the surviving engine power.
+    std::size_t attached = 0;
+    for (std::size_t i = 0; i < propellers_.size(); ++i) attached += propellerAttached(i);
+    const float rating = attached ? enginePower() / (stockEnginePower * static_cast<float>(attached)) : 0.0f;
+    for (std::size_t i = 0; i < propellers_.size(); ++i)
+        model.engines.push_back({propellers_[i].mount, propellerReports_[i].direction, rating, propellerAttached(i) ? 1.0f : 0.0f});
     return model;
 }
 
@@ -555,9 +586,15 @@ void AircraftStructure::updateAircraft(Aircraft& aircraft) const
     for (std::size_t side = 0; side < 2; ++side)
         integrity.wings[side] = intactWingArea_[side] > 0 ? std::min(1.0f, wingArea[side] / intactWingArea_[side]) : 0.0f;
     integrity.engine = 0;
-    for (const auto& engine : aircraft.aero.engines) integrity.engine += engine.health;
-    if (!aircraft.aero.engines.empty()) integrity.engine /= static_cast<float>(aircraft.aero.engines.size());
-    aircraft.thrustMount = engines_.empty() ? std::nullopt : std::optional{engines_.front().mount};
+    std::size_t engines = 0;
+    for (std::size_t i = 0; i < modules_.size(); ++i)
+        if (layout_.modules[i].kind() == ModuleKind::engine)
+        {
+            integrity.engine += moduleHealth(i);
+            ++engines;
+        }
+    if (engines) integrity.engine /= static_cast<float>(engines);
+    aircraft.thrustMount = propellers_.empty() ? std::nullopt : std::optional{propellers_.front().mount};
 
     aircraft.wheelCount = static_cast<unsigned int>(std::min(wheels_.size(), LandingGear::maxWheels));
     aircraft.installedGear = static_cast<std::uint8_t>((1u << aircraft.wheelCount) - 1);

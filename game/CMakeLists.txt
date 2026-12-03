@@ -4,6 +4,8 @@ add_library(mine-flight-game STATIC
     scenes/main_menu_scene.cpp
     scenes/aircraft_editor_scene.cpp
     scenes/aircraft_editor_gizmos.cpp
+    scenes/aircraft_editor_panels.cpp
+    scenes/aircraft_editor_tools.cpp
     scenes/sandbox_scene.cpp
     flight/aircraft_instance.cpp
     flight/aircraft_blueprint.cpp
@@ -60,7 +62,7 @@ foreach(texture IN ITEMS wood_0066_color_1k.jpg wood_0066_roughness_1k.jpg)
     configure_file("assets/textures/${texture}" "textures/${texture}" COPYONLY)
 endforeach()
 
-foreach(clip IN ITEMS propeller.wav wind.wav gun.wav dirt_hit.wav metal_hit.wav crash.wav)
+foreach(clip IN ITEMS propeller.wav wind.wav gun.wav dirt_hit.wav metal_hit.wav crash.wav explosion.wav)
     configure_file("assets/audio/${clip}" "audio/${clip}" COPYONLY)
 endforeach()
 

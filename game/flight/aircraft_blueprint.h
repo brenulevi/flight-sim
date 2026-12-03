@@ -8,6 +8,7 @@
 #include "aircraft_layout.h"
 #include "voxel/voxel_grid.h"
 
+// Fuel tanks and ammunition boxes set what a design can carry.
 struct AircraftLoadoutCapacity
 {
     int fuelLiters = 0;
@@ -29,7 +30,9 @@ struct AircraftLoadoutCapacity
 //
 // Every voxel has a block type and color (see aircraft_layout.h) and belongs to group 0
 // (the fixed airframe) or to control group k (layout().controls[k - 1]). Mounts refer to
-// lattice cells. The physical properties are derived from this data by AircraftAnalysis.
+// lattice cells. Modules (engines, ammunition boxes, fuel tanks, the pilot) fill boxes of
+// their own fixed voxels, which voxel edits leave alone. The physical properties are
+// derived from this data by AircraftAnalysis.
 class AircraftBlueprint
 {
 public:
@@ -63,7 +66,8 @@ public:
     void forEachVoxel(const std::function<void(glm::ivec3 cell, std::uint8_t voxel, std::uint8_t group)>& visit) const;
     std::optional<VoxelHit> trace(glm::vec3 start, glm::vec3 end) const;
 
-    // A zero voxel erases the cell and any mount on it. Returns whether anything changed.
+    // A zero voxel erases the cell and any mount on it. Module cells and module block types
+    // are refused. Returns whether anything changed.
     bool setVoxel(glm::ivec3 cell, std::uint8_t voxel, std::uint8_t group = 0);
     bool setGroup(glm::ivec3 cell, std::uint8_t group);
 
@@ -75,13 +79,19 @@ public:
     const AircraftLayout& layout() const { return layout_; }
     void setLoadout(const AircraftLoadout& loadout);
     AircraftLoadoutCapacity loadoutCapacity() const;
-    bool setSeat(glm::ivec3 cell);
+    // A module needs every cell of its box free and in bounds; there is one pilot at most.
+    bool canPlace(const ModuleMount& module) const;
+    bool addModule(const ModuleMount& module);
+    bool removeModule(std::size_t index);
+    std::optional<std::size_t> moduleAt(glm::ivec3 cell) const;
+    // The cell at the middle of the pilot module, which anchors the airframe.
+    std::optional<glm::ivec3> seat() const;
     std::optional<std::size_t> addControl(std::string name = {});
     bool removeControl(std::size_t index); // Its voxels return to the airframe.
     ControlGroup& control(std::size_t index);
-    bool addEngine(const EngineMount& engine);
-    bool removeEngine(std::size_t index);
-    EngineMount& engine(std::size_t index);
+    bool addPropeller(const PropellerMount& propeller);
+    bool removePropeller(std::size_t index);
+    PropellerMount& propeller(std::size_t index);
     bool addWheel(const WheelMount& wheel);
     bool removeWheel(std::size_t index);
     WheelMount& wheel(std::size_t index);
@@ -103,6 +113,7 @@ private:
     explicit AircraftBlueprint(Empty);
     void include(glm::ivec3 cell);
     void dropMounts(glm::ivec3 cell);
+    void fillModule(const ModuleMount& module, bool place);
     static AircraftBlueprint fromParts(const std::array<VoxelGrid, 7>& parts);
     static AircraftBlueprint loadLegacy(std::istream& file, const std::string& header);
 

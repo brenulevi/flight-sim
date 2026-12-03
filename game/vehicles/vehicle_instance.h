@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "physics/physics_world.h"
 #include "voxel/voxel_trace.h"
 
@@ -37,4 +39,10 @@ public:
     {
         return false;
     }
+    // The rounds its weapon still has aboard, set before each step, and the rounds
+    // destroyed since the last call (an ammunition box that blew up).
+    virtual void setStoredRounds(int) {}
+    virtual int takeLostRounds() { return 0; }
+    // Explosions since the last call, in world space; the closing speed holds the blast radius.
+    virtual std::vector<StaticImpact> takeExplosions() { return {}; }
 };

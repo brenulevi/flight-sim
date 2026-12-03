@@ -1,5 +1,8 @@
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <entt/entity/registry.hpp>
@@ -29,6 +32,30 @@ namespace
                     if (!design.voxel({x, y, z})) design.setVoxel({x, y, z}, encodeVoxel(type, color), group);
     }
 
+    std::uint8_t model(std::string_view name)
+    {
+        const auto found = std::ranges::find(moduleModels, name, &ModuleModel::name);
+        require(found != moduleModels.end(), "Unknown module model");
+        return static_cast<std::uint8_t>(found - moduleModels.begin());
+    }
+
+    // Clears the structure in a module's box, then places it with its lowest corner at a point.
+    void module(AircraftBlueprint& design, std::string_view name, glm::ivec3 corner)
+    {
+        const ModuleMount mount{model(name), corner};
+        const auto size = mount.size();
+        for (int z = 0; z < size.z; ++z)
+            for (int y = 0; y < size.y; ++y)
+                for (int x = 0; x < size.x; ++x) design.setVoxel(corner + glm::ivec3{x, y, z}, 0);
+        require(design.addModule(mount), "Could not place a module");
+    }
+
+    // The cell x that mirrors a box starting at low.x with this width across the centerline.
+    int mirroredLow(const AircraftBlueprint& design, int low, int width)
+    {
+        return 2 * design.cellAt({AircraftBlueprint::cellSize * 0.5f, 0, 0}).x - (low + width);
+    }
+
     void control(AircraftBlueprint& design, const char* name, ControlAxis axis, float degrees)
     {
         const auto index = design.addControl(name);
@@ -37,7 +64,8 @@ namespace
         design.control(*index).maxDeflection = glm::radians(degrees);
     }
 
-    // A small two-seat trainer: engine bay in the nose, straight wing, conventional tail.
+    // A small trainer: engine in the nose, pilot, tank and ammunition in the fuselage,
+    // straight wing, conventional tail.
     AircraftBlueprint trainer(bool noseEngine = true)
     {
         auto design = AircraftBlueprint::blank();
@@ -45,8 +73,8 @@ namespace
         control(design, "R AILERON", ControlAxis::roll, 25);
         control(design, "ELEVATOR", ControlAxis::pitch, 28);
         control(design, "RUDDER", ControlAxis::yaw, 28);
-        if (noseEngine) fill(design, {-0.35f, -0.35f, -2.95f}, {0.35f, 0.35f, -1.75f}, BlockType::engine, 0, 2);
-        else fill(design, {-0.35f, -0.35f, -2.95f}, {0.35f, 0.35f, -1.75f}, BlockType::frame, 0, 2);
+        fill(design, {-0.35f, -0.35f, -2.95f}, {0.35f, 0.35f, -1.75f}, BlockType::frame, 0, 2);
+        if (noseEngine) module(design, "INLINE 6", design.cellAt({-0.25f, -0.25f, -2.95f}));
         fill(design, {-0.25f, -0.25f, -1.65f}, {0.25f, 0.25f, 2.95f}, BlockType::frame);
         for (const float side : {-1.0f, 1.0f})
         {
@@ -64,10 +92,12 @@ namespace
         fill(design, {-1.55f, 0.05f, 3.05f}, {1.55f, 0.05f, 3.35f}, BlockType::stabilizer, 3, 2);
         fill(design, {-0.05f, 0.35f, 2.25f}, {0.05f, 1.35f, 2.95f}, BlockType::stabilizer, 0, 2);
         fill(design, {-0.05f, 0.35f, 3.05f}, {0.05f, 1.35f, 3.35f}, BlockType::stabilizer, 4, 2);
-        require(design.setSeat(design.cellAt({0.05f, 0.15f, -0.55f})), "Could not place the seat");
+        module(design, "PILOT", design.cellAt({-0.15f, -0.15f, -0.75f}));
+        module(design, "TANK M", design.cellAt({-0.15f, -0.15f, 0.05f}));
+        module(design, "AMMO M", design.cellAt({-0.15f, -0.15f, 0.85f}));
         if (noseEngine)
-            require(design.addEngine({design.cellAt({0.05f, 0.05f, -2.95f}), {0, 0, -1}, {0, 0, -1}, EngineKind::propeller}),
-                    "Could not mount the nose engine");
+            require(design.addPropeller({design.cellAt({0.05f, 0.05f, -2.95f}), {0, 0, -1}, {0, 0, -1}}),
+                    "Could not mount the nose propeller");
         require(design.addWheel({design.cellAt({0.05f, -0.35f, -2.45f}), 0.7f, true, false}) &&
                 design.addWheel({design.cellAt({-1.25f, -0.15f, -0.25f}), 0.9f, false, true}) &&
                 design.addWheel({design.cellAt({1.25f, -0.15f, -0.25f}), 0.9f, false, true}), "Could not mount the wheels");
@@ -78,11 +108,13 @@ namespace
     {
         auto design = trainer();
         const auto capacity = design.loadoutCapacity();
-        const auto stock = AircraftBlueprint::stock().loadoutCapacity();
-        require(capacity.fuelLiters > 0 && capacity.fuelLiters < stock.fuelLiters &&
-                capacity.maxRounds(AircraftAmmo::standard) > 0 &&
-                capacity.maxRounds(AircraftAmmo::standard) < stock.maxRounds(AircraftAmmo::standard),
-                "A smaller airframe did not have smaller storage limits");
+        require(capacity.fuelLiters == 85 && capacity.maxRounds(AircraftAmmo::standard) == 600,
+                "The tank and ammunition box did not set the storage limits");
+        auto bigger = design;
+        module(bigger, "TANK S", bigger.cellAt({-0.15f, -0.15f, 1.65f}));
+        module(bigger, "AMMO S", bigger.cellAt({-0.15f, -0.15f, 2.15f}));
+        require(bigger.loadoutCapacity().fuelLiters == 125 && bigger.loadoutCapacity().maxRounds(AircraftAmmo::standard) == 900,
+                "Another tank and box did not add to the storage limits");
         require(capacity.maxRounds(AircraftAmmo::heavy) < capacity.maxRounds(AircraftAmmo::standard) &&
                 capacity.maxRounds(AircraftAmmo::light) > capacity.maxRounds(AircraftAmmo::standard),
                 "Ammunition types did not have different space requirements");
@@ -150,8 +182,8 @@ namespace
         require(report.controls.size() == 4 && report.controls[0].mix.y == -report.controls[1].mix.y && report.controls[0].mix.y != 0,
                 "Mirrored ailerons did not get opposite roll directions");
         require(report.controls[2].mix.x != 0 && report.controls[3].mix.z != 0, "Elevator or rudder lost its axis");
-        require(report.engines.size() == 1 && report.engines[0].rating > 0.3f && report.thrustToWeight > 0.25f,
-                "Nose engine blocks did not power the engine");
+        require(report.propellers.size() == 1 && report.enginePower == 160000.0f && report.propellers[0].power == 160000.0f &&
+                report.thrustToWeight > 0.25f, "The nose engine did not power the propeller");
         // Moving weight aft reduces the static margin.
         auto tailHeavy = design;
         fill(tailHeavy, {-0.15f, -0.15f, 2.55f}, {0.15f, 0.15f, 2.95f}, BlockType::frame);
@@ -210,16 +242,20 @@ namespace
     void twinEngines()
     {
         auto design = trainer(false);
-        for (const float side : {-1.0f, 1.0f})
+        // Pods hang under the wing's leading edge, each with its own propeller.
+        const auto left = design.cellAt({-2.1f, -0.55f, -1.45f});
+        for (const int x : {left.x, mirroredLow(design, left.x, 6)})
         {
-            // Pods hang under the wing's leading edge.
-            fill(design, {side * 1.85f - 0.2f, -0.45f, -1.45f}, {side * 1.85f + 0.2f, -0.25f, -0.65f}, BlockType::engine, 0, 4);
-            require(design.addEngine({design.cellAt({side * 1.85f, -0.35f, -1.45f}), {0, 0, -1}, {0, 0, -1}, EngineKind::propeller}),
-                    "Could not mount a wing engine");
+            const glm::ivec3 corner{x, left.y, left.z};
+            module(design, "FLAT 4", corner);
+            // The cells beside the pod's middle mirror each other.
+            const int middle = x == left.x ? 3 : 2;
+            require(design.addPropeller({corner + glm::ivec3{middle, 2, 0}, {0, 0, -1}, {0, 0, -1}}), "Could not mount a wing propeller");
         }
         const auto report = analyzeAircraft(design);
-        require(report.flightReady && report.engines.size() == 2 && std::abs(report.thrustMoment.y) < 1.0f,
-                "Twin engines are not symmetric");
+        require(report.flightReady && report.propellers.size() == 2 && report.enginePower == 180000.0f &&
+                    report.propellers[0].power == 90000.0f && std::abs(report.thrustMoment.y) < 1.0f,
+                "Twin engines are not symmetric or do not share their power");
         AircraftStructure structure(&design);
         Aircraft aircraft;
         structure.updateAircraft(aircraft);
@@ -234,15 +270,12 @@ namespace
             damaged.aero.controls.clear(); // Only the thrust and airframe moments.
             yaw[failed] = calculateFlightForces(body, damaged, 0).torque.y;
         }
-        require(yaw[0] * yaw[1] < 0 && std::abs(yaw[0]) > 100, "Losing one engine did not yaw toward it");
-        // With the left engine dead the right one pushes the nose left: a positive moment about +Y.
-        require(yaw[0] > 0, "Losing the left engine did not yaw the nose toward it");
+        require(yaw[0] * yaw[1] < 0 && std::abs(yaw[0]) > 100, "Losing one propeller did not yaw toward it");
+        // With the left propeller gone the right one pushes the nose left: a positive moment about +Y.
+        require(yaw[0] > 0, "Losing the left propeller did not yaw the nose toward it");
 
-        design.engine(1).kind = EngineKind::jet;
-        design.forEachVoxel([&](glm::ivec3 cell, std::uint8_t material, std::uint8_t group) {
-            if (design.center(cell).x > 0 && voxelBlock(material) == BlockType::engine)
-                design.setVoxel(cell, encodeVoxel(BlockType::frame, voxelColor(material)), group);
-        });
+        // A second tank behind the ammunition box.
+        module(design, "TANK S", design.cellAt({-0.15f, -0.15f, 1.65f}));
         design.setLoadout({AircraftAmmo::standard, {}, 7});
         Terrain terrain(42617u);
         entt::registry entities;
@@ -264,23 +297,22 @@ namespace
         };
 
         auto& state = target.state();
-        require(hit({-2, 0, 0.6f}, {0, 0, 0.6f}) && state.leakingEngines == 0,
-                "An ordinary airframe hit punctured fuel");
-        const auto intact = target.structure().count();
-        const auto left = target.structure().engines()[0].mount;
-        require(!hit(left + glm::vec3{0.52f, 0, -2}, left + glm::vec3{0.52f, 0, -0.7f}) && state.leakingEngines == 0,
-                "A shot through only the propeller blade punctured fuel");
-        require(hit(left + glm::vec3{0, 0, -2}, left + glm::vec3{0, 0, -0.4f}) &&
-                    state.leakingEngines == 1 && target.structure().count() == intact,
-                "A shot into the prop engine housing did not puncture its fuel line");
+        require(hit({-3, 1, -0.3f}, {-3, -1, -0.3f}) && state.leakingTanks == 0, "An ordinary wing hit punctured fuel");
+        const auto tank = [&](std::size_t index) {
+            std::size_t seen = 0;
+            for (std::size_t i = 0; i < design.layout().modules.size(); ++i)
+                if (design.layout().modules[i].kind() == ModuleKind::fuel && seen++ == index) return target.structure().moduleCenter(i);
+            throw std::runtime_error("Missing tank");
+        };
+        // Shots pass above the wing, which meets the fuselage at y = 0.
+        const auto first = tank(0) + glm::vec3{0, 0.1f, 0};
+        require(hit(first + glm::vec3{-2, 0, 0}, first) && state.leakingTanks == 1, "A shot into the tank did not puncture it");
         const double oneLeak = state.fuelLeakLitersPerSecond();
-        require(hit(left + glm::vec3{-1, 0, 0.45f}, left + glm::vec3{0, 0, 0.45f}) &&
-                    state.leakingEngines == 1 && state.fuelLeakLitersPerSecond() == oneLeak && target.structure().count() < intact,
-                "An engine core hit changed the wrong leak or duplicated an existing leak");
-        const auto right = target.structure().engines()[1].mount;
-        require(target.structure().engineCore(1) == 0 && hit(right + glm::vec3{0, 0, -2}, right + glm::vec3{0, 0, -0.6f}) &&
-                    state.leakingEngines == 3 && state.fuelLeakLitersPerSecond() == 2.0 * oneLeak,
-                "The second engine did not leak independently of its mounting material");
+        require(oneLeak > 0 && hit(first + glm::vec3{-2, 0.05f, 0.1f}, first + glm::vec3{0, 0.05f, 0.1f}) && state.leakingTanks == 1 &&
+                    state.fuelLeakLitersPerSecond() == oneLeak, "A second hit on a leaking tank duplicated the leak");
+        const auto second = tank(1) + glm::vec3{0, 0.1f, 0};
+        require(hit(second + glm::vec3{2, 0, 0}, second) && state.leakingTanks == 3 && state.fuelLeakLitersPerSecond() == 2.0 * oneLeak,
+                "The second tank did not leak independently");
 
         state.throttle = state.enginePower = 0;
         require(state.fuelEnduranceSeconds() && std::abs(*state.fuelEnduranceSeconds() - 7.0 / (2.0 * oneLeak)) < 0.001,
@@ -295,7 +327,7 @@ namespace
         require(state.fuelLiters == 0.0 && state.enginePower == 0.0f && state.fuelLeakLitersPerSecond() == 0.0,
                 "A drained tank did not stop leaking and cut engine power");
         target.reset();
-        require(state.fuelLiters == 7.0 && state.leakingEngines == 0, "Restart did not refill and repair the fuel system");
+        require(state.fuelLiters == 7.0 && state.leakingTanks == 0, "Restart did not refill and repair the fuel system");
     }
 
     void mountedRotations()
@@ -306,7 +338,7 @@ namespace
         const auto wheelTurn = glm::angleAxis(glm::half_pi<float>(), glm::vec3{0, 0, 1});
         const auto baselineVoxels = design.count();
         design.control(2).rotation = tilt;
-        design.engine(0).rotation = engineTurn;
+        design.propeller(0).rotation = engineTurn;
         design.wheel(0).rotation = wheelTurn;
 
         Terrain terrain(42617u);
@@ -327,16 +359,121 @@ namespace
         require(glm::distance(state.gearHubs[0], design.mountPosition(wheel.cell) + wheelTurn * glm::vec3{0, -wheel.strut, 0}) < 0.001f &&
                     std::abs(LandingGear::tireGroundReach(state, 0, neutralPartRotation) - LandingGear::tireHalfWidth) < 0.001f,
                 "Rotating the wheel did not update its hub and tire contact");
-        const auto& engine = design.layout().engines[0];
-        require(glm::distance(state.aero.engines[0].direction, engineTurn * engine.direction) < 0.001f,
-                "Rotating the engine did not turn its thrust");
-        const auto body = physics.bodyState(aircraft.entity());
-        const auto mount = AirplaneMesh::engineTransform(design.mountPosition(engine.cell), engine);
-        const auto worldPoint = [&](glm::vec3 point) {
-            return body.transform.position + body.transform.rotation * (mount.position + mount.rotation * point);
+        const auto& propeller = design.layout().propellers[0];
+        require(glm::distance(state.aero.engines[0].direction, engineTurn * propeller.direction) < 0.001f,
+                "Rotating the propeller did not turn its thrust");
+    }
+
+    void modules()
+    {
+        auto design = trainer();
+        const auto& layout = design.layout();
+        const auto pilot = layout.modules[*layout.pilot()];
+        require(!design.addModule({model("PILOT"), design.cellAt({-0.15f, 0.65f, -0.75f})}), "A second pilot was accepted");
+        require(!design.addModule({model("TANK S"), pilot.cell}), "A module overlapped another");
+        require(!design.addModule({model("TANK S"), design.cellAt({-0.15f, -0.15f, 2.15f})}), "A module overlapped the structure");
+        require(!design.setVoxel(pilot.cell, encodeVoxel(BlockType::frame, 1)) && !design.setVoxel(pilot.cell, 0) &&
+                    !design.setVoxel(design.cellAt({0, 2, 0}), encodeVoxel(BlockType::engine, 1)) && !design.setGroup(pilot.cell, 1),
+                "Voxel edits changed a module or painted a module block");
+        require(design.seat() == pilot.cell + pilot.size() / 2, "The seat is not at the middle of the pilot");
+
+        // A turned module swaps its extent; a free tank beside the fuselage fits.
+        const ModuleMount turned{model("TANK L"), design.cellAt({1.0f, 0.65f, 0.05f}), 1};
+        require(turned.size() == glm::ivec3{8, 5, 6} && design.addModule(turned), "A turned tank did not fit its box");
+        require(design.loadoutCapacity().fuelLiters == 295 && design.removeModule(layout.modules.size() - 1) &&
+                    !design.voxel(turned.cell) && design.loadoutCapacity().fuelLiters == 85,
+                "Removing a tank did not clear its cells and capacity");
+
+        // Two propellers split the power; damage to the engine reduces it.
+        require(design.addPropeller({design.cellAt({0.25f, 0.05f, -1.05f}), {1, 0, 0}, {1, 0, 0}}), "Could not add a side propeller");
+        AircraftStructure split(&design);
+        const auto aero = split.aeroModel();
+        require(aero.engines.size() == 2 && std::abs(aero.engines[0].rating - 80000.0f / stockEnginePower) < 1e-5f &&
+                    aero.engines[0].rating == aero.engines[1].rating, "Two propellers did not share the engine power equally");
+        const auto engineIndex = static_cast<std::size_t>(std::ranges::find(layout.modules, ModuleKind::engine, &ModuleMount::kind) - layout.modules.begin());
+        const auto engineCenter = split.moduleCenter(engineIndex);
+        require(split.cutSphere(std::vector<glm::vec3>(split.partCount(), engineCenter + glm::vec3{0, 0, -0.6f}), 0.25f) > 0 &&
+                    split.moduleHealth(engineIndex) < 1.0f && split.enginePower() < 160000.0f && !split.fatalDamage(),
+                "Engine damage did not reduce its power");
+
+        // Any hit on the pilot ends the flight but leaves the airframe in one piece.
+        AircraftStructure wounded(&design);
+        const auto pilotCenter = wounded.moduleCenter(*layout.pilot());
+        require(wounded.cutSphere(std::vector<glm::vec3>(wounded.partCount(), pilotCenter + glm::vec3{0, 0.35f, 0}), 0.1f) > 0 &&
+                    wounded.fatalDamage() && wounded.separate().empty(), "A hit on the pilot did not end the flight");
+        Aircraft aircraft;
+        wounded.updateAircraft(aircraft);
+        require(aircraft.crashed && aircraft.enginePower == 0, "A dead pilot still flew the airplane");
+
+        // Modules survive a save and load; an earlier engine block becomes frame.
+        const auto path = std::filesystem::temp_directory_path() /
+            ("mine-flight-modules-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        design.save(path);
+        const auto loaded = AircraftBlueprint::load(path);
+        std::filesystem::remove(path);
+        require(loaded.snapshot() == design.snapshot(), "Saving and loading changed the modules");
+    }
+
+    void ammunitionAndFire()
+    {
+        auto design = trainer();
+        // A second tank behind the ammunition box.
+        module(design, "TANK S", design.cellAt({-0.15f, -0.15f, 1.65f}));
+        design.setLoadout({AircraftAmmo::standard, 600, 40});
+        Terrain terrain(42617u);
+        entt::registry entities;
+        PhysicsWorld physics(entities);
+        AircraftInstance target(entities, physics, terrain, nullptr, true, false, &design);
+        physics.resetBody(target.entity(), {{0, 1000, 0}}, {0, 0, -50}, {});
+        auto& state = target.state();
+        const auto& structure = target.structure();
+        const auto box = *structure.moduleOfKind(ModuleKind::ammo, 0);
+        const auto center = structure.moduleCenter(box);
+        const auto hit = [&] {
+            const auto body = physics.bodyState(target.entity());
+            const auto start = body.transform.position + body.transform.rotation * (center + glm::vec3{0, -2, 0});
+            const auto end = body.transform.position + body.transform.rotation * center;
+            const auto contact = target.traceProjectile(start, end, body, body);
+            require(contact.has_value(), "The shot missed the ammunition box");
+            target.projectileImpact(glm::mix(start, end, contact->fraction), contact->normal,
+                                    body.linearVelocity + 800.0f * glm::normalize(end - start), 0.01f, 0.18f);
         };
-        require(aircraft.traceProjectile(worldPoint({0, 0, -1.6f}), worldPoint({0, 0, -0.42f}), body, body).has_value(),
-                "The housing hitbox did not rotate with the engine");
+
+        // An empty box only takes the bullet.
+        target.setStoredRounds(0);
+        auto before = structure.count();
+        hit();
+        require(state.detonatedBoxes == 0 && target.takeLostRounds() == 0 && before - structure.count() < 40,
+                "An empty ammunition box blew up");
+
+        // A full one blows a hole that grows with its rounds and lights the tanks it reaches.
+        target.setStoredRounds(600);
+        require(target.boxRounds(box) == 600, "The box did not hold the rounds aboard");
+        before = structure.count();
+        hit();
+        const auto removed = before - structure.count();
+        std::cout << "600-round blast: radius " << AircraftInstance::blastRadius(600) << " m, " << removed << " voxels\n";
+        require(state.detonatedBoxes == 1 && target.takeLostRounds() == 600 && target.roundsAboard() == 0 && removed > 200,
+                "A full ammunition box did not blow up and lose its rounds");
+        require(AircraftInstance::blastRadius(1200) > AircraftInstance::blastRadius(300) && AircraftInstance::blastRadius(0) == 0,
+                "The blast did not grow with the rounds");
+        const auto explosions = target.takeExplosions();
+        require(explosions.size() == 1 && std::abs(explosions[0].closingSpeed - AircraftInstance::blastRadius(600)) < 1e-5f &&
+                    target.takeExplosions().empty(), "The blast was not reported once with its radius");
+        require(AircraftInstance::detonationChance(600, 600) == 1.0f && AircraftInstance::detonationChance(150, 600) == 0.25f &&
+                    AircraftInstance::detonationChance(0, 600) == 0.0f, "The detonation chance did not follow how full the box is");
+        require(state.burningTanks == 3 && state.leakingTanks == 3, "The blast did not set both tanks on fire");
+
+        // Fire keeps eating the structure until the fuel runs out.
+        before = structure.count();
+        for (int step = 0; step < 240; ++step) target.stepMovement(PhysicsWorld::fixedStep);
+        require(structure.count() < before && state.burningTanks != 0, "The fire did not burn the structure around the tanks");
+        state.fuelLiters = 0.0;
+        target.stepMovement(PhysicsWorld::fixedStep);
+        require(state.burningTanks == 0, "The fire kept burning without fuel");
+        target.reset();
+        require(state.burningTanks == 0 && state.detonatedBoxes == 0 && target.roundsAboard() == 600,
+                "Restart did not put out the fire and restore the rounds");
     }
 
     void vTail()
@@ -368,6 +505,8 @@ int main()
         flight();
         twinEngines();
         mountedRotations();
+        modules();
+        ammunitionAndFire();
         vTail();
         std::cout << "Custom designs analyze, trim, fly, turn, and respond to engine loss\n";
         return EXIT_SUCCESS;

@@ -6,6 +6,7 @@
 #include <GLFW/glfw3.h>
 
 #include "game.h"
+#include "platform/window.h"
 #include "scene/scene.h"
 #include "scene/scene_manager.h"
 
@@ -58,7 +59,7 @@ namespace
 GameConfig configureGame(std::span<const std::string_view> arguments)
 {
     // Configure a hidden test window before the engine creates its context.
-    if (!glfwInit()) throw std::runtime_error("Entry-point tests require a display");
+    if (!Window::initializePlatform()) throw std::runtime_error("Entry-point tests require a display");
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     const auto state = std::make_shared<State>();
     return {

@@ -268,7 +268,7 @@ void FlightHud::build(UiCanvas& ui, const glm::mat4& viewProjection, int width, 
         const bool leaking = aircraft.fuelLeakLitersPerSecond() > 0.0;
         const auto fuelColor = fuel < 1.0 || leaking ? warning : scaleColor;
         std::array<char, 48> lines[4];
-        const char* fuelLabel = leaking ? "FUEL LEAK %.1f L" : "FUEL %.1f L";
+        const char* fuelLabel = aircraft.burningTanks ? "FUEL FIRE %.1f L" : leaking ? "FUEL LEAK %.1f L" : "FUEL %.1f L";
         std::snprintf(lines[0].data(), lines[0].size(), fuel > 0.0 ? fuelLabel : "FUEL EMPTY", fuel);
         std::snprintf(lines[1].data(), lines[1].size(), "FUEL MASS %.1f KG", aircraft.fuelMass());
         std::snprintf(lines[2].data(), lines[2].size(), "TOTAL MASS %.1f KG", aircraft.currentMass);

@@ -40,6 +40,9 @@ target_compile_definitions(engine PUBLIC
     GLFW_INCLUDE_NONE
     ENGINE_SHADER_DIR="${MINE_FLIGHT_RUNTIME_ASSET_ROOT}/engine/shaders"
 )
+# Only the window needs the display backend, so changing it rebuilds one file.
+set_property(SOURCE platform/window.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS ENGINE_DISPLAY_PLATFORM="${MINE_FLIGHT_PLATFORM}")
 target_link_libraries(engine
     PUBLIC glfw glad glm::glm EnTT::EnTT
     PRIVATE Threads::Threads Jolt::Jolt

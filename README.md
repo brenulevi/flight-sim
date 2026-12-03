@@ -19,70 +19,81 @@ The Hornet-inspired HUD shows heading across the top, airspeed in knots on the l
 
 ## Aircraft workshop
 
-Press **F6** from offline flight or launch `./build/mine-flight --editor`. You build the airplane from 10 cm voxels. Each voxel has a block type and a paint color. You mark which voxels move as control surfaces, assign them to pitch, roll or yaw, and mount the seat, engines and wheels. The game calculates the flight properties from the voxels; nothing is scaled from a stock airplane.
+Press **F6** from offline flight or launch `./build/mine-flight --editor`. You shape the airframe from 10 cm voxels and fit it with prefab parts: engines, propellers, fuel tanks, ammunition boxes, the pilot and wheels. The game calculates the flight properties from the voxels; nothing is scaled from a stock airplane.
 
-**Blocks** (keys **1–6**) set mass and behavior:
+The workshop has four modes, chosen with the tabs at the top or **Tab** (**Shift + Tab** goes back). The left panel holds the current mode's tools. The inspector on the right shows the selected part and the analysis. The bar under the viewport switches the coloring, the overlay, the section cut and the camera views.
 
-| Block | Mass per voxel | Role |
+**New** asks for confirmation and then for an engine. The new design starts from that engine on the centerline, and you build the airframe around it. **Glider** starts from two seed voxels instead. **Stock** restores the stock airplane. **Ctrl+Z** and **Ctrl+Y** (or **Ctrl+Shift+Z**) undo and redo each click, stroke or move.
+
+**Structure**
+
+| Block (keys **1–5**) | Mass per voxel | Role |
 | --- | --- | --- |
 | Frame | 128 g | Structure; 1.8 kN crush load per column |
 | Wing | 70 g | Cambered lifting surface |
 | Stabilizer | 70 g | Symmetric lifting surface for tails, fins and canards |
-| Engine | 220 g | Engine blocks within 1.5 m of an engine mount set its power |
 | Ballast | 1 kg | Moves the center of gravity |
 | Canopy | 50 g | Light cabin glazing |
 
-**Building**
-
-- **V Place** adds a voxel on the clicked face. Drag to keep drawing on that plane, so you can sweep out a wing in one stroke. **Right-click** erases, and **Alt + click** picks up a voxel's block and color. A new voxel joins the control group of the voxel you built from.
-- **E Erase** removes voxels by click or drag. **C Paint** recolors; **Shift + drag** changes the block type instead. **B Box** fills the box between two left-clicked corners. To clear a box, right-click two voxels instead.
+- **V Place** adds voxels on the clicked face. Drag to keep drawing on that plane, so you can sweep out a wing in one stroke. **Right-click** erases, and **Alt + click** picks up a voxel's block and color. **E Erase** removes voxels by click or drag. **C Paint** recolors; **Shift + drag** changes the block type instead.
+- The **brush** sets the size of Place, Erase, Paint and Line to 1, 3 or 5 cells (**[ ]**), as a cube or a sphere.
+- **L Line** draws between two clicked points; right-click two voxels to cut a line instead. **B Box** fills the box between two corners; right-click two voxels to clear one. **F Fill** recolors the connected region of matching voxels; **Shift + click** changes its block type.
+- **S Select** marks a box between two clicked voxels. The arrow keys and **Page Up / Page Down** move what it holds; with **Ctrl** they copy it. Its panel can delete, hollow out (keeping the shell), flip across the centerline, fill or paint it.
 - **M Mirror** (on by default) repeats every edit across the centerline. **Copy left to right** rebuilds the right side from the left.
-- **Ctrl+Z** undoes and **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes each click or stroke. **New** asks for confirmation and starts a blank design from two seed voxels. **Stock** restores the stock airplane, and both can be undone.
+- Structure tools never change parts.
+
+**Parts**
+
+| Part | Size (cells) | Value | Mass |
+| --- | --- | --- | --- |
+| Flat 4 / Inline 6 / Radial 9 / V12 engine | 6×4×8 / 6×6×12 / 10×10×6 / 8×8×16 | 90 / 160 / 225 / 400 kW | 320 g per voxel |
+| Ammunition box S / M / L | 4×3×4 / 4×4×6 / 6×5×8 | 300 / 600 / 1200 standard rounds | 120 g per voxel |
+| Fuel tank S / M / L | 4×3×4 / 4×4×6 / 6×5×8 | 40 / 85 / 210 liters | 50 g per voxel, dry |
+| Pilot | 4×8×5 | one per aircraft | 80 kg |
+
+- Click a card in the library, then a face in the viewport. The part sits against that face, centered on the clicked cell; **Shift + click** embeds it in the structure around the clicked cell instead. The preview is teal where the box is free, amber where the part will replace structure voxels, and red where other parts or control surfaces block it. **R** turns the part so its length runs along Z, X or Y. With mirroring on, a part away from the centerline gets a twin on the other side, and one that crosses the centerline snaps onto it. **Esc** stops placing.
+- **V Select** picks a part. A selected part can be turned (**R**), moved (**G**, then click where it goes; **Esc** puts it back) or deleted (**Delete**). Right-click a part while placing to remove it.
+- **N Propeller** mounts on the clicked face and pulls away from it (up to eight). All engines add their power, and every propeller still attached takes an equal share of it. A selected propeller reverses with **R**, and dragging its colored X, Y or Z ring tilts it (**Shift** snaps to 15°, **Esc** cancels the drag).
+- **W Wheel** mounts below the clicked voxel (up to eight). With a wheel selected, **S** toggles steering and **[ ]** change strut length; the inspector also toggles brakes, and its rings tilt it.
+- Fuel tanks set how much fuel the aircraft can carry and ammunition boxes how many rounds. Parts are voxels of their own block types, so they add mass, collide and take damage like the rest of the airframe.
 
 **Controls**
 
-- In the **Controls** tab, **+ L/R pair** creates mirrored roll surfaces and **+ group** creates one surface such as an elevator or rudder. Then use **G Control** to drag over voxels and add them to the selected group; right-drag returns voxels to the fixed frame.
+- **+ L/R pair** creates mirrored roll surfaces and **+ group** creates one surface such as an elevator or rudder. **G Assign** drags over voxels to add them to the selected group; right-drag returns voxels to the fixed frame.
 - Toggle **P**, **R** and **Y** to assign each group to pitch, roll or yaw. A group can take several axes, so elevons and ruddervators work. Each group also has a maximum deflection (**−/+**).
 - The game works out which way each surface must move for each assigned axis, so a mirrored aileron pair needs no manual sign. **INV** reverses a group. Groups named with **L** and **R** prefixes pair up under mirroring, and **Rename** edits a name.
 - The hinge is fitted automatically along the edge a group shares with the frame. A small root fitting gives an all-moving surface. **H Hinge** sets a manual hinge from two clicked voxels, and **Auto hinge** clears it.
-
-**Mounts**
-
-- **T Seat** anchors the pilot. Losing that voxel ends the flight, and anything no longer connected to it falls away.
-- **N Engine** mounts on the clicked face and thrusts out of it (up to four). **J** toggles propeller or jet and **R** reverses thrust. A propeller is power-limited at speed; a jet has a fixed sea-level thrust. Both scale with air density, throttle and the engine blocks around the mount, from 15% to 160% of the stock engine.
-- **W Wheel** mounts below the clicked voxel (up to eight). **S** toggles steering, **[ ]** changes strut length, and the **Mounts** tab also toggles brakes. Right-click a mount, or press **Delete**, to remove it.
-- **Q Rotate** lets you select an engine, wheel, or control surface and drag its colored X, Y, or Z ring. Hold **Shift** for 15° steps or press **Esc** to cancel the drag. Rotations are saved with the design and used in Test Fly.
-- Click **X**, **Y**, or **Z** on the guide in the upper-left of the viewport to align the camera with that axis.
+- **V Select** picks a surface's group by clicking it; its rings set the surface's neutral angle. **P Test** moves each control axis in turn.
 
 **Loadout**
 
-- Choose **Light**, **Standard**, or **Heavy** ammunition and set how many rounds to carry. Light rounds take less space and deal less damage. Heavy rounds take more space and deal more damage. Fixed frame blocks determine ammo capacity.
-- Set your starting fuel in liters. Fixed frame and wing blocks determine tank capacity. **Max** fills to the current limit as the design changes.
+- Choose **Light**, **Standard**, or **Heavy** ammunition and set how many rounds to carry. Light rounds take less space and deal less damage. Heavy rounds take more space and deal more damage.
+- Set your starting fuel in liters. **Max** fills to the current limit as the design changes.
 - **Test Fly** uses the current loadout, and **Save** keeps it with the design. **R** reloads from the rounds aboard, and the engine loses thrust when fuel runs out. Restarting after a crash restores the starting loadout.
 - The right edge of the flight screen, outside the HUD symbology, shows remaining fuel, fuel mass, total aircraft mass, and estimated time to empty at the current burn rate. Each liter adds 0.8 kg to the simulated mass, which falls as fuel burns.
 
-**Analysis.** The **Data** tab and the overlay (**O**) update as you build:
+**Analysis.** The inspector and the overlay (**O**) update as you build:
 
-- mass, center of gravity, inertia, wing area, span, aspect ratio and wing loading
-- stall speed, static thrust and thrust-to-weight
+- mass, center of gravity, wing area, span, aspect ratio and wing loading
+- stall speed, engine power, static thrust, thrust-to-weight, and the fuel and ammunition capacity
 - the neutral point and static margin, the center of pressure at the preview angle of attack (**−/+**), and the pitch command needed to trim at 1.3 × stall speed
 - the peak pitch, roll and yaw acceleration at 150 km/h
 
-The overlay marks the CG, NP, CP, lift on each wing strip, thrust lines, hinges and wheel contacts. **Checks** list the problems: no wings, an unstable or untrimmable design, a weak control axis, a loose surface, disconnected voxels, missing engine blocks, or low thrust.
+The overlay marks the CG, NP, CP, the pilot, lift on each wing strip, thrust lines, hinges and wheel contacts. **Checks** list the problems: no wings, no pilot, an engine without a propeller or a propeller without an engine, no fuel tank, an unstable or untrimmable design, a weak control axis, a loose surface, disconnected voxels, or low thrust.
 
-**Views.** **X** cycles paint, block-type and control-group coloring. **P Test** moves each control axis in turn. **Middle-drag** orbits, **Shift + middle-drag** pans, **scroll** zooms, **Home** reframes, and **7 / 8 / 9** give the top, front and side views.
+**Views.** **X** cycles paint, block-type and control-group coloring. **Cut X/Y/Z** (or **K**) hides everything beyond a plane so you can reach the interior; **< >** (or **, .**) move it. **Middle-drag** orbits, **Shift + middle-drag** pans, **scroll** zooms, **Home** reframes, and **7 / 8 / 9** give the top, front and side views. Click **X**, **Y**, or **Z** on the guide in the upper-left of the viewport to align the camera with that axis.
 
-**Flying.** **Enter** or **Test Fly** flies the design offline once it has a lifting surface and no loose voxels. **F6** returns to the workshop, and **R** after a crash restores the authored airplane. **Save** and **Load** (**Ctrl+S**, **Ctrl+O**) use `aircraft.wings` in the working directory and still read the earlier formats.
+**Flying.** **Enter** or **Test Fly** flies the design offline once it has a lifting surface and no loose voxels. **F6** returns to the workshop, and **R** after a crash restores the authored airplane. **Save** and **Load** (**Ctrl+S**, **Ctrl+O**) use `aircraft.wings` in the working directory. Earlier formats still load: their engine mounts become propellers, painted engine blocks become frame, and they need a pilot and engine from the Parts tab.
 
 ### How designs fly
 
 Lifting voxels are grouped into panels by their thinnest direction: horizontal wings, vertical fins, or tilted planes such as dihedral and V-tails. Left and right halves stay separate. Each panel is cut into spanwise strips, and each strip has its own area, normal and quarter-chord point. Its lift slope comes from the panel's aspect ratio, and low-aspect panels stall later. Its flap effectiveness depends on how much of its chord can move. Tails behind the main wing fly in its downwash.
 
-Every physics step evaluates each strip in its own local airflow, including the effect of rotation. Lift, induced and parasitic drag, stall, roll and pitch damping, dihedral stability and control moments therefore all follow from where the voxels are. The fuselage and other blocks add drag along each axis. Thrust acts at each engine's mount along its direction, so offset engines and engine failures produce moments.
+Every physics step evaluates each strip in its own local airflow, including the effect of rotation. Lift, induced and parasitic drag, stall, roll and pitch damping, dihedral stability and control moments therefore all follow from where the voxels are. The fuselage and other blocks add drag along each axis. Thrust acts at each propeller's mount along its direction, so offset propellers and lost propellers produce moments.
 
 The flight-path controller offsets the player's nose target by the current angle of attack and sideslip. The cursor also commands rudder according to how far the target is to either side of the nose in aircraft axes. The autopilot aims along its desired flight path and manages stall recovery. The flight assist asks every design for the stock airplane's handling, scaled by the design's own inertia, and inverts the airframe's moments to choose pitch, roll and yaw commands. A surface that saturates is held at its limit while the other axes are solved again. A well-balanced design therefore flies like the stock airplane. Small surfaces, an aft center of gravity, a heavy wing loading or a weak engine show up as sluggish control, saturation, high stall speed or a lack of climb.
 
-The stock airplane is an ordinary design: four control groups, a nose engine with its engine bay, and three wheels. It keeps its smooth meshes until it is first damaged.
+The stock airplane is an ordinary design: four control groups, a Radial 9 engine in the nose with its propeller, a fuel tank ahead of the cockpit, the pilot, an ammunition box behind the pilot, and three wheels. It keeps its smooth meshes until it is first damaged.
 
 ## Airfield
 
@@ -94,13 +105,13 @@ Launch `./build/mine-flight --runway` for an offline start lined up on the 800 m
 
 The flight model applies the lift and drag of every wing strip, body drag, and the thrust of each engine as forces and moments on a Jolt rigid body (see *How designs fly*). Fixed gear uses spring suspension and tire grip on terrain. Hard touchdowns can collapse the gear and leave the airframe to absorb the impact. In multiplayer, the host simulates terrain and ground handling, and pilots start airborne.
 
-Gun rounds run at the same 120 Hz as aircraft physics, inherit both linear and muzzle-point angular velocity, and fall at 9.81 m/s². Every round sweeps through the voxels crossed during the step, including aircraft motion, so fast rounds can hit thin wings. A hit removes a small volume of aircraft structure, transfers the round's momentum and torque, and emits chips and sparks. Structural cuts affect lift, controls, engine power, mass, and detached fragments through the existing damage system. Terrain strikes remove small 50 cm cells and refresh rendering and collision. Every third round is a tracer. Rounds stop at their first solid hit and expire after four seconds; this initial model has gravity without aerodynamic drag, penetration, or ricochets. The lead cue assumes the target maintains its current velocity. `WeaponDefinition` in `game/weapons/ballistics.h` holds muzzle offset and direction, projectile speed and mass, fire rate, lifetime, ammunition, and separate vehicle and terrain damage sizes. The aircraft gun preset lives in `game/flight/aircraft_weapon.h`.
+Gun rounds run at the same 120 Hz as aircraft physics, inherit both linear and muzzle-point angular velocity, and fall at 9.81 m/s². Every round sweeps through the voxels crossed during the step, including aircraft motion, so fast rounds can hit thin wings. A hit removes a small volume of aircraft structure, transfers the round's momentum and torque, and emits chips and sparks. Structural cuts affect lift, controls, engine power, mass, and detached fragments through the existing damage system. A hit on a fuel tank makes it leak, and 30% of them set it on fire. A burning tank keeps leaking and eats into itself and the structure around it, so it can reach the pilot, a wing root or an ammunition box. It goes out when it burns out (10–22 s), when the fuel runs out, or when the tank is gone. A round that hits an ammunition box sets it off with a chance equal to how full it is (a full box always, a half-full one half the time); fire and blasts always set it off. The rounds aboard are shared among the intact boxes by capacity, the blast radius is 0.25 m + 0.09 m × ∛rounds (about 1.2 m for 1,200), and those rounds leave the gun. An empty box only takes the hit. Blasts set off the boxes and ignite the tanks they reach. Any hit on the pilot ends the flight. The HUD shows **FUEL FIRE** while a tank burns. A detonation plays an explosion sound heard up to 1.4 km away, louder for bigger blasts. Fires, detonations and their sound replicate in multiplayer. Terrain strikes remove small 50 cm cells and refresh rendering and collision. Every third round is a tracer. Rounds stop at their first solid hit and expire after four seconds; this initial model has gravity without aerodynamic drag, penetration, or ricochets. The lead cue assumes the target maintains its current velocity. `WeaponDefinition` in `game/weapons/ballistics.h` holds muzzle offset and direction, projectile speed and mass, fire rate, lifetime, ammunition, and separate vehicle and terrain damage sizes. The aircraft gun preset lives in `game/flight/aircraft_weapon.h`.
 
-Impacts progressively cut 10 cm voxels from the airplane. A clipped wingtip reduces lift on that side while the airplane continues flying; severing a spar releases the disconnected wing and its unsupported aileron as rigid debris. Engine damage reduces thrust and allows gliding, and lost control surfaces reduce their respective control authority. After each damage commit the wing strips, mass, center of mass and inertia are recalculated from the surviving voxels, so lost area causes unequal lift. The HUD shows surviving wing area and engine health after damage. Ground contact crushes the airframe progressively (`game/flight/aircraft_crush.h`). Every physics step, the voxels about to touch terrain are grouped by contact face; each group can carry the crush load of the voxel columns it presents to the ground (engine blocks 4 kN, frame 1.8 kN, wing and stabilizer 0.9 kN per 10 cm column; movable surfaces carry 55% of their block's load). When stopping the approach needs more than that, the structure yields: only the crush load is applied, the rigid contact is disabled for the step, and voxels that end up inside the ground are removed. Energy is absorbed as force times crushed distance, so a 15 m/s nose-in dents the cowling, 30 m/s consumes the engine bay at roughly 40 g, and around 55–70 m/s consumes the airframe while the wings tear off. A wingtip touch has little effective mass and chips the tip while yawing the airplane. Gentle contacts (resting, belly sliding) are rigid with no rebound and 0.45 friction, and sliding abrades the skin. When less than 35% of the main airframe or 40% of total mass remains, the HUD shows **CRASHED** and controls stop, but the wreck stays physical. When fewer than 150 voxels remain attached, or the airframe core is destroyed, the airplane breaks apart: large pieces become rigid wreckage, and the remainder scatters as colored 3D cubes (**DESTROYED**). Press **R** to restore the airplane and clear its debris.
+Impacts progressively cut 10 cm voxels from the airplane. A clipped wingtip reduces lift on that side while the airplane continues flying; severing a spar releases the disconnected wing and its unsupported aileron as rigid debris. Engine damage reduces power in proportion to the engine voxels lost and allows gliding, and lost control surfaces reduce their respective control authority. After each damage commit the wing strips, mass, center of mass and inertia are recalculated from the surviving voxels, so lost area causes unequal lift. The HUD shows surviving wing area and engine health after damage. Ground contact crushes the airframe progressively (`game/flight/aircraft_crush.h`). Every physics step, the voxels about to touch terrain are grouped by contact face; each group can carry the crush load of the voxel columns it presents to the ground (engines 4 kN, ammunition boxes 1.5 kN, frame 1.8 kN, wing and stabilizer 0.9 kN per 10 cm column; movable surfaces carry 55% of their block's load). When stopping the approach needs more than that, the structure yields: only the crush load is applied, the rigid contact is disabled for the step, and voxels that end up inside the ground are removed. Energy is absorbed as force times crushed distance, so a 15 m/s nose-in dents the cowling, 30 m/s consumes the engine bay at roughly 40 g, and around 55–70 m/s consumes the airframe while the wings tear off. A wingtip touch has little effective mass and chips the tip while yawing the airplane. Gentle contacts (resting, belly sliding) are rigid with no rebound and 0.45 friction, and sliding abrades the skin. When less than 35% of the main airframe or 40% of total mass remains, the HUD shows **CRASHED** and controls stop, but the wreck stays physical. When fewer than 150 voxels remain attached, or the whole pilot is destroyed, the airplane breaks apart: large pieces become rigid wreckage, and the remainder scatters as colored 3D cubes (**DESTROYED**). Press **R** to restore the airplane and clear its debris.
 
 Terrain impacts remove actual 50 cm voxels in a local region, with rounder cuts for steep impacts and elongated cuts for glancing impacts. Edits can leave roofs and cavities; nearby rendering and Jolt collision use the same edited geometry. Untouched terrain and distant LOD retain procedural height samples. Terrain edits survive chunk streaming and aircraft resets, until the flight scene is unloaded. Dirt and dust use particles; unsupported terrain collapse and material-specific fracture strengths are not implemented in this first version.
 
-Voxel meshes merge coplanar exposed faces, and the surviving aircraft collider merges solid regions into boxes. Each damage commit creates at most eight rigid fragments, with 24 in total. Each fragment uses a compound of merged voxel boxes and has a 16-second lifetime. Extra fragments and fatal crashes use a separate pool of up to 65,536 individual cube particles, rendered with one instanced draw; the stock airplane contains 8,794 voxels. Cube debris has gravity, cached terrain bounce/settling, and a 5–8 second lifetime, without voxel-to-voxel rigid-body collisions. Restart clears both pools.
+Voxel meshes merge coplanar exposed faces, and the surviving aircraft collider merges solid regions into boxes. Each damage commit creates at most eight rigid fragments, with 24 in total. Each fragment uses a compound of merged voxel boxes and has a 16-second lifetime. Extra fragments and fatal crashes use a separate pool of up to 65,536 individual cube particles, rendered with one instanced draw; the stock airplane contains 8,882 voxels. Cube debris has gravity, cached terrain bounce/settling, and a 5–8 second lifetime, without voxel-to-voxel rigid-body collisions. Restart clears both pools.
 
 Crushing runs every physics step, but connectivity, fragments, meshes, mass and the aircraft collider are committed once per frame. Craters are carved at most every 0.12 seconds. Terrain collider and visual rebuilds after a crater run on workers, and the old collider stays active until its replacement is installed, at most one per frame. While a collider near the aircraft is older than the terrain, or a contact closes faster than 2.5 m/s, the crush model resolves the aircraft's terrain contacts instead of Jolt, so a stale or half-voxel-misaligned collider cannot stop the airplane rigidly. Debug builds optimize Jolt and the crash and particle hot paths while keeping debug symbols. Turn off `MINE_FLIGHT_OPTIMIZE_JOLT_IN_DEBUG` or `MINE_FLIGHT_OPTIMIZE_DESTRUCTION_IN_DEBUG` to step through the corresponding code without optimization. Physics runs at 120 Hz with at most eight substeps per update and drops excess catch-up time after a stall. Visual cube debris advances once per frame rather than once per physics substep.
 
@@ -244,6 +255,8 @@ cmake/               Third-party dependency configuration
 tests/               Physics, lighting, and optional OpenGL rendering checks
 vendor/              Bundled GLAD and stb headers/source
 ```
+
+On Linux the window opens on Wayland whenever a Wayland compositor is reachable, even if `XDG_SESSION_TYPE` says otherwise, and falls back to X11 when it is not (`Window::initializePlatform` in `engine/platform/window.cpp`). Configure with `-DMINE_FLIGHT_PLATFORM=x11` to run on X11 (XWayland under a Wayland session) or `-DMINE_FLIGHT_PLATFORM=wayland` to insist on Wayland, for example `cmake -B build -DMINE_FLIGHT_PLATFORM=x11`; `auto` is the default. If the chosen backend cannot open, the game tries the other. Building needs the Wayland development packages (`libwayland-dev`, `libxkbcommon-dev`, `wayland-protocols`) as well as the X11 ones.
 
 The `mine-flight` executable links `engine-entry`, which provides `main`, and `mine-flight-game`, which contains the game scenes and systems. Both use the `engine` static library. Tests and tools can link `engine` directly with their own entry points. Dependencies flow from game to engine to third-party libraries. The engine's include paths exclude the game directory, and it does not depend on game types or game assets. Headers stay beside their implementations.
 

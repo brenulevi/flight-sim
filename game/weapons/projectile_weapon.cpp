@@ -54,6 +54,18 @@ void ProjectileWeapon::requestReload()
         reloadRemaining_ = reloadSeconds;
 }
 
+void ProjectileWeapon::discardRounds(int rounds)
+{
+    if (rounds <= 0) return;
+    if (reserveRounds_)
+    {
+        const int fromReserve = std::min(rounds, *reserveRounds_);
+        *reserveRounds_ -= fromReserve;
+        rounds -= fromReserve;
+    }
+    ammunition_ = std::max(0, ammunition_ - rounds);
+}
+
 void ProjectileWeapon::setReplicaState(int ammunition, float hitFeedback, float reloadRemaining)
 {
     ammunition_ = ammunition;

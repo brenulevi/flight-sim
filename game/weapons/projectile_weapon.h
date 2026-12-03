@@ -39,6 +39,10 @@ public:
     void stepEffects(float seconds);
     void setTrigger(bool down) { trigger_ = down; }
     void requestReload();
+    // Rounds aboard: the gun's feed plus the reserve, or nothing when the reserve is unlimited.
+    std::optional<int> roundsAboard() const { return reserveRounds_ ? std::optional{ammunition_ + *reserveRounds_} : std::nullopt; }
+    // Rounds lost with their ammunition box leave the reserve first, then the gun.
+    void discardRounds(int rounds);
     void reset();
     void step(float seconds, const BodyState& shooter, entt::entity owner, bool enabled,
               const Trace& trace, const Impact& impact);

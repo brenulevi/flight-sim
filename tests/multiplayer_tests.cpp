@@ -222,21 +222,24 @@ namespace
         require(chips.size() == intactVoxels - ai.structure().count(), "Damage mask did not identify the removed chips");
 
         const auto body = authority.bodyState(ai);
-        const auto mount = ai.structure().engines().front().mount;
-        const auto worldPoint = [&](glm::vec3 offset) { return body.transform.position + body.transform.rotation * (mount + offset); };
-        const auto start = worldPoint({0, 0, -2});
-        const auto end = worldPoint({0, 0, -0.4f});
+        // The stock fuel tank sits one cell above the belly.
+        const auto& modules = ai.structure().layout().modules;
+        const auto tank = static_cast<std::size_t>(std::ranges::find(modules, ModuleKind::fuel, &ModuleMount::kind) - modules.begin());
+        const auto tankCenter = ai.structure().moduleCenter(tank);
+        const auto worldPoint = [&](glm::vec3 offset) { return body.transform.position + body.transform.rotation * (tankCenter + offset); };
+        const auto start = worldPoint({0, -2, 0});
+        const auto end = worldPoint({0, 0, 0});
         const auto engineHit = ai.traceProjectile(start, end, body, body);
-        require(engineHit.has_value(), "The stock aircraft engine housing could not be hit");
+        require(engineHit.has_value(), "The stock aircraft fuel tank could not be hit");
         const auto fuelBeforeHit = ai.state().fuelLiters;
         ai.projectileImpact(glm::mix(start, end, engineHit->fraction), engineHit->normal,
                             body.linearVelocity + 800.0f * glm::normalize(end - start), 0.01f, 0.18f);
         advance(update, [&] {
             const auto& replica = clientEntities.get<Aircraft>(aiReplica);
-            return replica.leakingEngines == 1 && replica.fuelLiters < fuelBeforeHit &&
+            return replica.leakingTanks == 1 && replica.fuelLiters < fuelBeforeHit &&
                 std::abs(*replica.fuelLiters - *ai.state().fuelLiters) < 0.1 &&
                 std::abs(replica.currentMass - ai.state().currentMass) < 0.1f;
-        }, "Fuel leak and remaining fuel did not replicate after an engine hit");
+        }, "Fuel leak and remaining fuel did not replicate after a tank hit");
 
         const auto down = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1,0,0});
         const float gunTop = authority.terrain().heightAt(66,66);
@@ -331,7 +334,7 @@ int main()
 {
     try
     {
-        require(glfwInit(), "Multiplayer tests require a display");
+        require(Window::initializePlatform(), "Multiplayer tests require a display");
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         Window window(640,480,"MineFlight multiplayer tests");
         Renderer renderer;

@@ -1,12 +1,48 @@
 #include "window.h"
 
+#include <cstdlib>
+#include <iostream>
 #include <stdexcept>
+#include <string_view>
+
+// Set by the MINE_FLIGHT_PLATFORM CMake option: auto, wayland or x11.
+#ifndef ENGINE_DISPLAY_PLATFORM
+#define ENGINE_DISPLAY_PLATFORM "auto"
+#endif
+
+namespace
+{
+    bool initializeOn(int platform)
+    {
+        if (platform != GLFW_ANY_PLATFORM && !glfwPlatformSupported(platform)) return false;
+        glfwInitHint(GLFW_PLATFORM, platform);
+        return glfwInit() == GLFW_TRUE;
+    }
+}
+
+bool Window::initializePlatform()
+{
+    constexpr std::string_view platform = ENGINE_DISPLAY_PLATFORM;
+    if constexpr (platform == "x11" || platform == "wayland")
+    {
+        if (initializeOn(platform == "x11" ? GLFW_PLATFORM_X11 : GLFW_PLATFORM_WAYLAND)) return true;
+        std::clog << "Could not open the display on " << platform << "; trying the others\n";
+    }
+    else
+    {
+        // GLFW follows XDG_SESSION_TYPE, which some launchers leave unset or set to x11 under
+        // a Wayland compositor; ask for Wayland directly and keep X11 as the fallback.
+        const char* const wayland = std::getenv("WAYLAND_DISPLAY");
+        if (wayland && *wayland && initializeOn(GLFW_PLATFORM_WAYLAND)) return true;
+    }
+    return initializeOn(GLFW_ANY_PLATFORM);
+}
 
 namespace
 {
     GLFWwindow* createWindow(int width, int height, const char* title)
     {
-        if (!glfwInit())
+        if (!Window::initializePlatform())
         {
             throw std::runtime_error("Could not initialize GLFW");
         }
