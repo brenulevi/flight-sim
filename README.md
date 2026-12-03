@@ -97,7 +97,15 @@ Crushing runs every physics step, but connectivity, fragments, meshes, mass and 
 
 In free camera, **WASD** moves, **Space / Left Ctrl** changes altitude, and **Left Shift** boosts. Launch `mine-flight --sandbox` to open the material and lighting demo. Jolt simulates the airplane and cube at 120 Hz against the same stepped terrain geometry used for rendering.
 
-Press **F2** to switch between flight and the material/lighting sandbox. Switching creates a fresh scene. Press **F3** to toggle a terrain wireframe overlay. Gold lines mark chunk boundaries.
+Press **F2** to switch between flight and the material/lighting sandbox. Switching creates a fresh scene. Press **F3** to toggle a terrain wireframe overlay. Gold lines mark chunk boundaries. Press **F5** to show the forces on your airplane:
+
+- **Lift** (cyan) and **drag** (red) on every wing strip, magnified 4×, with body drag at the fuselage centroid.
+- **Thrust** (orange) at each engine.
+- **Weight** (yellow) at the center of gravity.
+- **Gear loads** (blue) from the wheels in contact.
+- **Net force** (white) and the **velocity** direction (green).
+
+An arrow as long as the weight arrow (3 m) equals the airplane's weight. A panel lists lift, drag, thrust, weight, gear and net force, load factor, the pitch, roll and yaw moments about the center of gravity, angle of attack and sideslip. It works in the chase and free cameras (**F4**), so you can inspect the airplane from outside.
 
 The terrain stores one height per column and meshes the surface and exposed sides. Broad, winding valleys run between mountain ranges, with cross-valleys opening lower passes through the ridges. High slopes turn rocky and the tallest summits carry snow. Each full-detail chunk covers 128 × 128 world units.
 

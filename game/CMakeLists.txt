@@ -23,6 +23,7 @@ add_library(mine-flight-game STATIC
     flight/flight_weapon_hud.cpp
     flight/airplane_mesh.cpp
     flight/flight_hud.cpp
+    flight/flight_force_overlay.cpp
     flight/flight_targeting.cpp
     flight/flight_target_hud.cpp
     flight/flight_model.cpp

@@ -51,6 +51,11 @@ FlightScene::FlightScene(WorldMode mode, std::string_view address, std::uint16_t
         const auto observer = world_.aircraft().entity();
         targetHud_.build(canvas, view, entities_, observer, targeting_.info(entities_, observer, world_.physics(), world_.terrain()));
     });
+    addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
+        if (!showForces_ || (client_ && !client_->connected())) return;
+        const auto& aircraft = world_.aircraft();
+        forceOverlay_.build(canvas, view, world_.bodyState(aircraft), aircraft.state(), world_.terrain());
+    });
     if (client_)
         addUiLayer([this](UiCanvas& canvas, const RenderView& view) { buildConnectionStatus(canvas, view); });
     addUiLayer([this](UiCanvas& canvas, const RenderView& view) {
@@ -174,6 +179,7 @@ void FlightScene::update(const SceneUpdate& frame)
     for (auto& line : feed_) line.remaining -= frame.deltaSeconds;
     while (!feed_.empty() && feed_.back().remaining <= 0) feed_.pop_back();
     if (controlsEnabled && input.key(GLFW_KEY_F3).pressed) showWireframe_ = !showWireframe_;
+    if (controlsEnabled && input.key(GLFW_KEY_F5).pressed) showForces_ = !showForces_;
     auto& aircraft = world_.aircraft();
     if (host_) host_->receive();
     if (client_)

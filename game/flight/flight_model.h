@@ -147,7 +147,8 @@ struct FlightForces
 struct WingLiftSample
 {
     glm::vec3 point{0};
-    glm::vec3 force{0};
+    glm::vec3 force{0}; // Lift.
+    glm::vec3 drag{0};
 };
 
 struct FlightForceSamples
@@ -156,6 +157,10 @@ struct FlightForceSamples
     glm::vec3 thrust{0};
     std::vector<WingLiftSample> engines;
     std::vector<WingLiftSample> wingLift;
+    WingLiftSample body;      // Drag of the fuselage and other blocks, at their centroid.
+    glm::vec3 centerOfMass{0};
+    glm::vec3 force{0};       // Total aerodynamic and thrust force.
+    glm::vec3 torque{0};      // About the center of mass, world axes.
 };
 
 // Forces and moments in body axes; torque is about the center of mass.
@@ -164,6 +169,7 @@ struct AeroLoads
     glm::vec3 force{0};
     glm::vec3 torque{0};
     glm::vec3 lift{0};
+    glm::vec3 bodyDrag{0};
 };
 
 // Deflection of each control group, in radians, for normalized pitch/roll/yaw commands.

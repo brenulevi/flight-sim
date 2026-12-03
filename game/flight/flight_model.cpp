@@ -142,7 +142,7 @@ AeroLoads aerodynamicLoads(const AeroModel& model, glm::vec3 centerOfMass, glm::
         result.force += force;
         result.lift += lift;
         result.torque += glm::cross(arm, force);
-        if (samples) samples->push_back({strip.center, lift});
+        if (samples) samples->push_back({strip.center, lift, -flow * (pressureArea * cd)});
     }
     // Fuselage and other blocks: quadratic drag along each body axis.
     const auto arm = model.bodyCenter - centerOfMass;
@@ -150,6 +150,7 @@ AeroLoads aerodynamicLoads(const AeroModel& model, glm::vec3 centerOfMass, glm::
     const auto drag = -0.5f * density * model.bodyDrag * glm::abs(local) * local;
     result.force += drag;
     result.torque += glm::cross(arm, drag);
+    result.bodyDrag = drag;
     return result;
 }
 
@@ -203,11 +204,17 @@ FlightForces calculateFlightForces(const BodyState& body, const Aircraft& aircra
         const auto deflections = deflectionsFor(model, surfaces.axes());
         std::vector<WingLiftSample>* lift = samples ? &samples->wingLift : nullptr;
         const auto loads = aerodynamicLoads(model, center, localVelocity, angularVelocity, density, deflections, lift);
-        if (samples)
-            for (auto& sample : samples->wingLift)
-                sample = {body.transform.position + rotation * sample.point, rotation * sample.force};
         result.force = rotation * (thrustForce + loads.force);
         result.torque = rotation * (thrustTorque + loads.torque);
+        if (samples)
+        {
+            for (auto& sample : samples->wingLift)
+                sample = {body.transform.position + rotation * sample.point, rotation * sample.force, rotation * sample.drag};
+            samples->body = {body.transform.position + rotation * model.bodyCenter, glm::vec3{0}, rotation * loads.bodyDrag};
+            samples->centerOfMass = body.transform.position + rotation * center;
+            samples->force = result.force;
+            samples->torque = result.torque;
+        }
         result.telemetry.loadFactor = glm::dot(result.force, up) / (mass * gravity);
         return result;
     };

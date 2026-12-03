@@ -9,6 +9,7 @@
 #include "flight/flight_audio.h"
 #include "flight/flight_camera.h"
 #include "flight/flight_controls.h"
+#include "flight/flight_force_overlay.h"
 #include "flight/flight_hud.h"
 #include "flight/flight_target_hud.h"
 #include "flight/flight_weapon_hud.h"
@@ -50,8 +51,10 @@ private:
     FlightTargeting targeting_;
     FlightTargetHud targetHud_;
     FlightWeaponHud weaponHud_;
+    FlightForceOverlay forceOverlay_;
     FlightPauseMenu pauseMenu_;
     entt::entity sun_ = entt::null;
     float disconnectedSeconds_ = 0.0f;
     bool showWireframe_ = false;
+    bool showForces_ = false;
 };
